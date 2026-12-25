@@ -159,7 +159,7 @@ fn cp1252_byte(c: char) -> Option<u8> {
 /// Minimal ODT: a zip with `mimetype` (stored, first), `content.xml`,
 /// and `META-INF/manifest.xml`.
 fn write_odt(path: &Path, text: &str) {
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions;
     use zip::CompressionMethod;
 
     let escaped = xml_escape(text);
@@ -183,12 +183,12 @@ xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">\
         // mimetype MUST be first + stored (uncompressed) per ODF spec.
         zw.start_file(
             "mimetype",
-            FileOptions::default().compression_method(CompressionMethod::Stored),
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
         )
         .unwrap();
         zw.write_all(b"application/vnd.oasis.opendocument.text")
             .unwrap();
-        let deflated = FileOptions::default().compression_method(CompressionMethod::Deflated);
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         zw.start_file("content.xml", deflated).unwrap();
         zw.write_all(content_xml.as_bytes()).unwrap();
         zw.start_file("META-INF/manifest.xml", deflated).unwrap();

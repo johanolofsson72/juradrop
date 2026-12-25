@@ -25,12 +25,12 @@ tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util", "fs", "sync", "time"] }
 chrono = { version = "0.4", features = ["serde"] }
 parking_lot = "0.12"
 futures = "0.3"
-thiserror = "1"
+thiserror = "2"
 # F2/F3 disk-space pre-check — already in the dependency tree transitively
 # via tokio; declaring it explicitly so the unsafe statvfs call is honest.
 libc = "0.2"
@@ -39,7 +39,7 @@ docx-rs = "0.4"
 # Spec 003 — direct zip inspection for password-protected .docx
 # detection (research.md R-002). Already a transitive dep via docx-rs;
 # declared explicitly so the encrypted-package probe is honest.
-zip = "0.6"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Spec 003 — OS default-handler invocation (FR-007 / R-004).
 open = "5"
 # Spec 003 — CancellationToken for the cancel-in-flight feature (R-005 / US5).
@@ -48,22 +48,22 @@ tokio-util = { version = "0.7", features = ["rt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 # Spec 005 — pure-Rust PDF text extraction. MIT-licensed, no external
 # binaries, no network. Used for the .pdf input format extractor.
-pdf-extract = "0.7"
+pdf-extract = "0.12"
 # Spec 005 — BOM detection + Windows-1252 fallback for the .txt / .md
 # encoding cascade. Mozilla's encoding_rs, pure Rust, audited.
 encoding_rs = "0.8"
 # Spec 005 — direct lopdf access for PDF encryption probe + page count.
-# Already a transitive dep via pdf-extract 0.7 (which pulls lopdf 0.34);
+# Already a transitive dep via pdf-extract 0.12 (which pulls lopdf 0.42);
 # declared explicitly + pinned to the same major so the encryption check
 # is honest and we don't dual-compile the crate.
-lopdf = { version = "0.34", default-features = false, features = ["pom_parser"] }
+lopdf = { version = "0.42", default-features = false }
 # Spec 009 — pure-Rust RTF text extractor. MIT-licensed, no external
 # binaries, no network. Used for the .rtf input format extractor.
-rtf-parser = "0.4"
+rtf-parser = "0.5"
 # Spec 009 — pure-Rust XML pull-parser. MIT-licensed, no external
 # binaries, no network. Used for the .pages legacy XML and .odt
 # content.xml walkers.
-quick-xml = "0.36"
+quick-xml = "0.43"
 # Spec 014 — deterministic PII-residue sweep on Anonymisera output.
 # Already transitive (via several deps); promoted to direct. Pure local
 # string matching, no network, no new outbound surface (Principle I).
@@ -74,14 +74,14 @@ regex = "1"
 # mock_context, which live behind the "test" feature.
 tauri = { version = "2", features = ["test"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 # T056 / T057 / T060 — mock HTTP server for client robustness tests.
 # Binds to a random port; test-time only, never linked into the app.
 wiremock = "0.6"
 # T035 — consent persistence integration test needs an isolated dir.
 tempfile = "3"
 # Spec 003 — source-immutability SHA-256 check in integration tests (R-009).
-sha2 = "0.10"
+sha2 = "0.11"
 # H1 integration-hardening — property-based fuzzing of the PII scrub/sweep
 # (the privacy core). Wide-input generation finds leak paths a fixed example
 # set misses; test-time only, never linked into the app.

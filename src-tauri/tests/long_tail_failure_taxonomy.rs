@@ -20,7 +20,7 @@ use std::io::Write;
 use juradrop_lib::zones::ZoneFailure;
 use juradrop_lib::zones::{odt_extract, rtf_extract};
 use tempfile::NamedTempFile;
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 const ODT_MIMETYPE: &str = "application/vnd.oasis.opendocument.text";
@@ -41,9 +41,10 @@ fn write_temp(bytes: &[u8]) -> NamedTempFile {
 fn build_odt_encrypted() -> NamedTempFile {
     let f = NamedTempFile::new().expect("tempfile");
     let mut zw = ZipWriter::new(f.reopen().expect("reopen"));
-    zw.start_file("mimetype", FileOptions::default()).unwrap();
+    zw.start_file("mimetype", SimpleFileOptions::default())
+        .unwrap();
     zw.write_all(ODT_MIMETYPE.as_bytes()).unwrap();
-    zw.start_file("META-INF/manifest.xml", FileOptions::default())
+    zw.start_file("META-INF/manifest.xml", SimpleFileOptions::default())
         .unwrap();
     zw.write_all(
         br#"<?xml version="1.0"?>
@@ -54,7 +55,7 @@ fn build_odt_encrypted() -> NamedTempFile {
 </manifest>"#,
     )
     .unwrap();
-    zw.start_file("content.xml", FileOptions::default())
+    zw.start_file("content.xml", SimpleFileOptions::default())
         .unwrap();
     zw.write_all(b"<office:document-content/>").unwrap();
     zw.finish().unwrap();

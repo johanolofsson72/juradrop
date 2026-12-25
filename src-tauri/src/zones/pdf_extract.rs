@@ -41,7 +41,7 @@ pub fn extract_text_from_bytes(bytes: &[u8]) -> Result<ExtractedText, ZoneFailur
     // (4) Run pdf-extract page-by-page. The by-pages API returns one
     // String per page; we both join them (for the model body) AND use
     // the per-page lengths for the FR-002a partial-extraction flag.
-    // Spec 029 — pdf-extract 0.7.12 prints "missing char … falling back to
+    // Spec 029 — pdf-extract prints "missing char … falling back to
     // encoding" via unconditional `println!` (stdout) from its font-decoding
     // path; there is no log-level knob. Silence stdout for the duration of the
     // call so it doesn't spam the dev terminal. Transparent to the result.
@@ -94,7 +94,7 @@ fn is_encrypted(bytes: &[u8]) -> bool {
     // the caller see the parse error.
     match lopdf::Document::load_mem(bytes) {
         Ok(doc) => doc.trailer.has(b"Encrypt"),
-        Err(lopdf::Error::Decryption(_)) => true,
+        Err(lopdf::Error::InvalidPassword | lopdf::Error::Decryption(_)) => true,
         Err(_) => false,
     }
 }

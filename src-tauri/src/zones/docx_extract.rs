@@ -100,7 +100,9 @@ fn is_password_protected(bytes: &[u8]) -> bool {
     let mut has_document_xml = false;
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            let name = entry.name();
+            let Ok(name) = entry.name() else {
+                continue;
+            };
             if name.eq_ignore_ascii_case("EncryptedPackage") {
                 has_encrypted_package = true;
             }
@@ -138,8 +140,8 @@ mod tests {
     fn build_encrypted_package() -> Vec<u8> {
         let buf = Vec::new();
         let mut zip = zip::ZipWriter::new(Cursor::new(buf));
-        let opts =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         zip.start_file("EncryptedPackage", opts).unwrap();
         zip.write_all(&[0u8; 64]).unwrap();
         zip.finish().unwrap().into_inner()

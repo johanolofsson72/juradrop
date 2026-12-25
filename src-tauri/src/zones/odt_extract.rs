@@ -20,7 +20,8 @@
 use std::io::Read;
 use std::path::Path;
 
-use quick_xml::events::Event;
+use quick_xml::escape::resolve_xml_entity;
+use quick_xml::events::{BytesRef, Event};
 use quick_xml::Reader;
 
 use super::errors::ZoneFailure;
@@ -142,8 +143,17 @@ fn walk_content_xml_accepted_view(source: &str) -> Result<String, ZoneFailure> {
                     continue;
                 }
                 if depth_in_block > 0 {
-                    let decoded = t.unescape().map_err(|_| ZoneFailure::OdtParseError)?;
-                    block_buffer.push_str(decoded.as_ref());
+                    block_buffer.push_str(&t.xml10_content());
+                }
+            }
+            // `&amp;`, `&#229;` and friends arrive as their own events, not
+            // inside `Text`. Ignoring them would silently drop characters.
+            Event::GeneralRef(r) => {
+                if skip_depth.is_some() {
+                    continue;
+                }
+                if depth_in_block > 0 {
+                    block_buffer.push(resolve_reference(&r)?);
                 }
             }
             Event::CData(c) => {
@@ -151,9 +161,7 @@ fn walk_content_xml_accepted_view(source: &str) -> Result<String, ZoneFailure> {
                     continue;
                 }
                 if depth_in_block > 0 {
-                    block_buffer.push_str(
-                        std::str::from_utf8(c.as_ref()).map_err(|_| ZoneFailure::OdtParseError)?,
-                    );
+                    block_buffer.push_str(&c.xml10_content());
                 }
             }
             Event::Empty(_e) => {
@@ -178,27 +186,30 @@ fn is_deletion_marker(local: &str, e: &quick_xml::events::BytesStart<'_>) -> boo
         return false;
     }
     for attr in e.attributes().flatten() {
-        let key = attr.key.as_ref();
-        let key_str = std::str::from_utf8(key).unwrap_or("");
-        let local_key = match key_str.rfind(':') {
-            Some(i) => &key_str[i + 1..],
-            None => key_str,
-        };
-        if local_key == "type" {
-            // Compare raw bytes — avoids the `unescape_value` API,
-            // which is gated on `encoding` feature toggle in quick-xml.
-            // ODT attribute values for change-marker types are ASCII
-            // ("insertion" / "deletion"), so byte equality is correct.
-            if attr.value.as_ref() == b"deletion" {
-                return true;
-            }
+        // Compare the raw value: ODT change-marker types are plain ASCII
+        // ("insertion" / "deletion"), so there is nothing to unescape.
+        if local_name(attr.key.as_ref()) == "type" && attr.value.as_ref() == "deletion" {
+            return true;
         }
     }
     false
 }
 
-fn local_name(qname: &[u8]) -> &str {
-    let name = std::str::from_utf8(qname).unwrap_or("");
+/// Resolve a character reference or one of XML's five predefined entities.
+/// ODT has no DTD, so any other entity means a malformed document.
+fn resolve_reference(r: &BytesRef<'_>) -> Result<char, ZoneFailure> {
+    if let Some(c) = r
+        .resolve_char_ref()
+        .map_err(|_| ZoneFailure::OdtParseError)?
+    {
+        return Ok(c);
+    }
+    resolve_xml_entity(r.as_ref())
+        .and_then(|s| s.chars().next())
+        .ok_or(ZoneFailure::OdtParseError)
+}
+
+fn local_name(name: &str) -> &str {
     match name.rfind(':') {
         Some(idx) => &name[idx + 1..],
         None => name,
@@ -210,7 +221,7 @@ mod tests {
     use super::*;
     use std::io::Write;
     use tempfile::NamedTempFile;
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
 
     fn write_temp(bytes: &[u8]) -> NamedTempFile {
@@ -222,9 +233,10 @@ mod tests {
     fn build_odt(content_xml: &str) -> NamedTempFile {
         let f = NamedTempFile::new().expect("tempfile");
         let mut zw = ZipWriter::new(f.reopen().expect("reopen"));
-        zw.start_file("mimetype", FileOptions::default()).unwrap();
+        zw.start_file("mimetype", SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(ODT_MIMETYPE.as_bytes()).unwrap();
-        zw.start_file("content.xml", FileOptions::default())
+        zw.start_file("content.xml", SimpleFileOptions::default())
             .unwrap();
         zw.write_all(content_xml.as_bytes()).unwrap();
         zw.finish().unwrap();
@@ -234,9 +246,10 @@ mod tests {
     fn build_odt_encrypted(content_xml: &str) -> NamedTempFile {
         let f = NamedTempFile::new().expect("tempfile");
         let mut zw = ZipWriter::new(f.reopen().expect("reopen"));
-        zw.start_file("mimetype", FileOptions::default()).unwrap();
+        zw.start_file("mimetype", SimpleFileOptions::default())
+            .unwrap();
         zw.write_all(ODT_MIMETYPE.as_bytes()).unwrap();
-        zw.start_file("META-INF/manifest.xml", FileOptions::default())
+        zw.start_file("META-INF/manifest.xml", SimpleFileOptions::default())
             .unwrap();
         zw.write_all(
             br#"<?xml version="1.0"?>
@@ -247,7 +260,7 @@ mod tests {
 </manifest>"#,
         )
         .unwrap();
-        zw.start_file("content.xml", FileOptions::default())
+        zw.start_file("content.xml", SimpleFileOptions::default())
             .unwrap();
         zw.write_all(content_xml.as_bytes()).unwrap();
         zw.finish().unwrap();
@@ -291,6 +304,32 @@ mod tests {
     }
 
     #[test]
+    fn keeps_entities_and_character_references() {
+        // quick-xml reports `&...;` separately from the surrounding text; a
+        // walker that ignores those events silently loses characters.
+        let xml = r#"<office:document-content xmlns:office="urn:office" xmlns:text="urn:text">
+<text:p>Ek &amp; S&#246;ner: 5 &lt; 7 &gt; 3, &quot;avtal&quot; &apos;A&apos; &#xA7; 4</text:p>
+<text:p>Kvar <text:deletion>bort &amp; bort</text:deletion>slut</text:p>
+</office:document-content>"#;
+        let f = build_odt(xml);
+        let result = extract_text(f.path()).expect("happy path");
+        assert_eq!(
+            result.raw.as_inner().trim(),
+            "Ek & Söner: 5 < 7 > 3, \"avtal\" 'A' § 4\nKvar slut"
+        );
+    }
+
+    #[test]
+    fn rejects_undefined_entity() {
+        let xml = r#"<office:document-content xmlns:text="urn:text"><text:p>a &okand; b</text:p></office:document-content>"#;
+        let f = build_odt(xml);
+        assert!(matches!(
+            extract_text(f.path()),
+            Err(ZoneFailure::OdtParseError)
+        ));
+    }
+
+    #[test]
     fn rejects_encrypted_odt() {
         let xml = r#"<office:document-content/>"#;
         let f = build_odt_encrypted(xml);
@@ -306,7 +345,8 @@ mod tests {
         let f = NamedTempFile::new().unwrap();
         {
             let mut zw = ZipWriter::new(f.reopen().unwrap());
-            zw.start_file("mimetype", FileOptions::default()).unwrap();
+            zw.start_file("mimetype", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"application/zip").unwrap();
             zw.finish().unwrap();
         }
@@ -319,7 +359,8 @@ mod tests {
         let f = NamedTempFile::new().unwrap();
         {
             let mut zw = ZipWriter::new(f.reopen().unwrap());
-            zw.start_file("mimetype", FileOptions::default()).unwrap();
+            zw.start_file("mimetype", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(ODT_MIMETYPE.as_bytes()).unwrap();
             zw.finish().unwrap();
         }

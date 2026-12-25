@@ -32,8 +32,8 @@ fn fake_encrypted_docx() -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     {
         let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
-        let opts =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         zip.start_file("EncryptedPackage", opts).unwrap();
         zip.write_all(&[0u8; 128]).unwrap();
         zip.finish().unwrap();

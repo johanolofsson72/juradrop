@@ -7,7 +7,8 @@
 use juradrop_lib::zones::pdf_extract::extract_text_from_bytes;
 use juradrop_lib::zones::ZoneFailure;
 use lopdf::content::{Content, Operation};
-use lopdf::{dictionary, Document, Object, Stream};
+use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
+use lopdf::{dictionary, Document, Object, Stream, StringFormat};
 
 /// Build a minimal valid PDF with one page containing `text` rendered
 /// at (72, 720) with the Helvetica font. The returned bytes parse
@@ -234,4 +235,45 @@ fn happy_path_pdf_has_no_partial_flag_set() {
     let bytes = build_text_pdf("Court ruling section 3.1");
     let result = extract_text_from_bytes(&bytes).unwrap();
     assert!(!result.was_partial);
+}
+
+/// Encrypt a one-page PDF with RC4-128 (what most "protect PDF" tools of the
+/// last two decades emit).
+fn build_encrypted_pdf(text: &str, user_password: &str) -> Vec<u8> {
+    let mut doc = Document::load_mem(&build_text_pdf(text)).expect("load");
+    let id = Object::String(vec![7; 16], StringFormat::Hexadecimal);
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "agare",
+        user_password,
+        key_length: 128,
+        permissions: Permissions::empty(),
+    })
+    .expect("encryption state");
+    doc.encrypt(&state).expect("encrypt");
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).expect("save");
+    bytes
+}
+
+/// lopdf reports a missing user password as `InvalidPassword`, not as a
+/// `Decryption` error. The user must see "lösenordsskyddad", not "kunde inte
+/// läsas".
+#[test]
+fn pdf_that_needs_a_password_is_password_protected() {
+    let bytes = build_encrypted_pdf("Hemlig text", "hemligt");
+    assert!(matches!(
+        extract_text_from_bytes(&bytes),
+        Err(ZoneFailure::PasswordProtected)
+    ));
+}
+
+/// An owner password only restricts printing and copying; every reader opens
+/// the file without asking, and so does JuraDrop.
+#[test]
+fn pdf_with_only_an_owner_password_is_read() {
+    let bytes = build_encrypted_pdf("Domskal i malet", "");
+    let result = extract_text_from_bytes(&bytes).expect("opens without a password");
+    assert!(result.raw.as_inner().contains("Domskal i malet"));
 }
