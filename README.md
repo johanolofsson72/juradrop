@@ -102,7 +102,7 @@ For contributors and the curious. End-users should grab a [release](https://gith
 - macOS 14 (Sonoma) or later, Apple Silicon
 - [Xcode Command Line Tools](https://developer.apple.com/) — `xcode-select --install`
 - [Node 24+](https://nodejs.org/) — via `nvm` or Homebrew
-- [Rust toolchain](https://rustup.rs/) — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+- [Rust 1.97+](https://rustup.rs/) (`rustup update stable` if you have an older one) — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
 - The Apple Silicon Rust target — `rustup target add aarch64-apple-darwin`
 
 ### Clone and run

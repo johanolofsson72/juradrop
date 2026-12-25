@@ -2,6 +2,7 @@
 name = "juradrop"
 version = "0.5.0"
 edition = "2021"
+rust-version = "1.97"
 description = "JuraDrop — local AI for Swedish law students"
 authors = ["Johan Olofsson"]
 license = "MIT"

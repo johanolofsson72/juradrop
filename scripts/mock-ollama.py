@@ -2,7 +2,7 @@
 # Spec 037 — hermetic mock model endpoint for the native smoke harness.
 #
 # Serves the minimal Ollama API surface the app touches (contract B):
-#   GET  /api/tags     -> model listing reporting gemma3:4b present
+#   GET  /api/tags     -> model listing reporting the Smart tier model present
 #                         (app reaches the ready state, wizard skipped)
 #   POST /api/generate -> one canned Swedish response, done:true
 #                         (client sends stream:false and parses one object)
@@ -13,8 +13,14 @@
 
 import argparse
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# Read the pin from the app so this mock cannot drift from it.
+TIER_MAP = Path(__file__).resolve().parent.parent / "src-tauri/src/settings/tier_map.rs"
+SMART_MODEL = re.search(r'ModelTier::Smart => "([^"]+)"', TIER_MAP.read_text()).group(1)
 
 CANNED_RESPONSE = "NATIV-SMOKE: sammanfattning klar."
 
@@ -30,7 +36,7 @@ class MockOllamaHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 (BaseHTTPRequestHandler API)
         if self.path == "/api/tags":
-            self._send_json({"models": [{"name": "gemma3:4b"}]})
+            self._send_json({"models": [{"name": SMART_MODEL}]})
         else:
             self._send_json({"error": f"unmocked route {self.path}"}, 404)
 
@@ -39,7 +45,7 @@ class MockOllamaHandler(BaseHTTPRequestHandler):
         _ = self.rfile.read(length)  # drain; content is irrelevant to the mock
         if self.path == "/api/generate":
             self._send_json(
-                {"model": "gemma3:4b", "response": CANNED_RESPONSE, "done": True}
+                {"model": SMART_MODEL, "response": CANNED_RESPONSE, "done": True}
             )
         else:
             self._send_json({"error": f"unmocked route {self.path}"}, 404)
