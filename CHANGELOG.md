@@ -6,6 +6,8 @@ Formatet följer [Keep a Changelog](https://keepachangelog.com/sv/1.1.0/), och p
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Viktigt före uppdateringen
 - **Appen kräver nu macOS 14 (Sonoma) eller senare.** AI-motorn är byggd för macOS 14. Har du en äldre version av macOS ska du stanna på 0.5.0.
 - **En ny AI-modell på cirka 6,1 GB laddas ner första gången du startar 0.6.0.** Zonerna går inte att använda förrän den är klar, så uppdatera när du har ett bra nät och minst 8 GB ledigt på disken.
