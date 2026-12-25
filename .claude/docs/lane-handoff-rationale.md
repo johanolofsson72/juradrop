@@ -103,7 +103,9 @@ Only when the register actually carries an owner tag, and only when there is som
 
 ## Claiming a row
 
-An owner tag is last on the register row: `— @sam`. Putting a tag on an **unclaimed** row is
+An owner tag goes last on the register row: `— @sam`. Text after it, such as `approved F612`,
+does not hide it. All three readers take the last `@name` that follows a space or an em dash
+(row 110). Putting a tag on an **unclaimed** row is
 ordinary — it is how somebody says "I'll take it". Moving a tag that is already there is not:
 the other lane's row is not yours to take, tick, or renumber
 (`.claude/rules/spec-register.md`). Propose, and let the owner answer.
@@ -111,6 +113,21 @@ the other lane's row is not yours to take, tick, or renumber
 When Claude assigns a row, it writes that as a **proposal in the register**, not as a decision
 in the chat. Changing a tag takes the developer a second; asking first costs a round trip and
 a wait.
+
+## Ids two lanes cannot both draw (`SPEC_LANE_SLOT`)
+
+`finding.sh --add` and `next-scenario-id.sh` read the highest id in the working tree and every
+ref, which covers whatever the other lane has pushed but not what it hasn't. agentcrm drew
+F595/F596 twice that way, and scenario blocks for 123 and 126. Set a slot per machine, next to
+`SPEC_OWNER` in `.claude/settings.local.json`:
+
+```json
+{ "env": { "SPEC_OWNER": "sam", "SPEC_LANE_SLOT": "2/2" } }
+```
+
+`<k>/<n>` means lane k of n. Finding ids alternate between the lanes and scenario ids come in
+100-id blocks (`next-scenario-id.sh --block` changes the size), so two slots never meet, pushed
+or not. A malformed slot exits 2 instead of falling back. Unset, nothing changes.
 
 ## The merge cost is in the coordination files, not the code
 
@@ -179,3 +196,61 @@ other lane goes in `specs/INDEX.pending.md` or a new row, committed and pushed.
 - Writing to the register without pulling first, once the hook has said upstream is ahead.
 - Adding a new file for a kind of information an existing file already owns. There are five
   files in the table above, and a sixth is almost never needed.
+
+---
+
+## The rule as it stood before spec 081
+
+Spec 081 shortened `.claude/rules/lane-handoff.md` to fit the 40 KB always-loaded budget. Its full text on
+2026-10-01 follows, word for word, headings demoted one level.
+
+## Lane handoff rule (two machines, one file — never a person as the transport)
+
+**Inert on a single-lane project** — with one developer there is no other session to reach and nothing below applies. It matters only where two or more developers share one register (owner tags, `.claude/rules/spec-register.md` "Two lanes"). Full rule, `**Blocks:**` line format, session-start hook output, merge-driver trade-off and catch-up procedure: `.claude/docs/lane-handoff-rationale.md` — read it before acting on a multi-lane project.
+
+### Where each kind of finding belongs (BLOCKING, multi-lane only)
+
+A cross-lane finding is written in the file that owns it, committed and pushed — never carried by a person between chats:
+
+| The finding | The file |
+|---|---|
+| Belongs to an existing row | `specs/INDEX.pending.md` under that row's heading |
+| Is work no row covers | A **new owner-tagged row in `specs/INDEX.md`** (against the carve budget) |
+| Only someone outside the team can decide | The project's open-questions file, with a `**Blocks:** register row <id>` line (or `**Blocks:** no register row — <why>`) |
+| Is deliberately deferred | The deferral log (e.g. `specs/PHASE-DEBT.md`) |
+| Only the next session on the **same** spec needs it | `<spec-dir>/run-log.md` — memory inside a spec, never a channel between developers |
+
+Tools: `bash scripts/lane-status.sh [--owner <name>]` (engine `scripts/lane_status.py`; `scripts/spec_active.py` owns "which spec is active"), `bash scripts/lane-catchup.sh [--apply]`, `bash scripts/install-lane-merge-drivers.sh` (`merge=union` on the list files — run `scripts/validate-register-ids.sh` after every merge; pinned by `scripts/test-lane-merge-drivers.sh`).
+
+### What this rule forbids
+
+- Reporting a cross-lane finding **only** in chat, or asking the developer to forward it to the other session.
+- Parking a cross-lane finding in `run-log.md` and calling it written.
+- Writing to the register without pulling first once the hook says upstream is ahead.
+- Moving an owner tag that is already there (propose; the owner answers), or adding a new file for information an existing file already owns.
+
+---
+
+## The rule as it stood before spec 099
+
+Spec 099 shortened `.claude/rules/lane-handoff.md` so the template's always-loaded rules fit 23,552 bytes and a synced project keeps room for its own CLAUDE.md (ighweld F168). Its full text on 2026-10-04 follows, word for word, headings demoted one level.
+
+## Lane handoff rule (two machines, one file — never a person as the transport)
+
+**Inert on a single-lane project.** It applies only where two or more developers share one register (owner tags; `.claude/rules/spec-register.md` "Two lanes"). Read `.claude/docs/lane-handoff-rationale.md` before acting on a multi-lane project.
+
+### Where a cross-lane finding belongs (BLOCKING, multi-lane only)
+
+Write it into the file that owns it, then commit and push. Never carry it between chats.
+
+| The finding | The file |
+|---|---|
+| Belongs to an existing row | `specs/INDEX.pending.md` under that row |
+| Work no row covers | a new owner-tagged row in `specs/INDEX.md` (carve budget applies) |
+| Only an outsider can decide | the open-questions file, with a `**Blocks:** register row <id>` line |
+| Deliberately deferred | the deferral log (e.g. `specs/PHASE-DEBT.md`) |
+| Only the next session on the same spec needs it | `<spec-dir>/run-log.md` |
+
+Tools: `scripts/lane-status.sh`, `scripts/lane-catchup.sh [--apply]`, `scripts/install-lane-merge-drivers.sh` (then `scripts/validate-register-ids.sh` after every merge).
+
+**Forbidden:** a cross-lane finding only in chat; parking one in `run-log.md`; writing the register without pulling when upstream is ahead; moving someone else's owner tag.

@@ -14,7 +14,7 @@
 # SPEC 046 — the reminder tells Claude to start a scenario interview, so it goes
 # to Claude. As a systemMessage it was a paragraph of red warning at the
 # developer, repeated on every pass over the same spec file.
-. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
+. "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
 
 INPUT=$(cat)
 FILE=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
@@ -33,10 +33,10 @@ if ! grep -qiE '(spec|tasks|plan)' <<< "$FILE"; then
 fi
 
 # --- Walk up to project root (stop at .git boundary) ---
-DIR=$(cd "$(dirname "$FILE")" 2>/dev/null && pwd)
+DIR=$(CDPATH='' cd "$(dirname "$FILE")" 2>/dev/null && pwd)
 ROOT=""
 while [ -n "$DIR" ] && [ "$DIR" != "/" ]; do
-  if [ -d "$DIR/.git" ]; then ROOT="$DIR"; break; fi
+  if [ -e "$DIR/.git" ]; then ROOT="$DIR"; break; fi
   DIR=$(dirname "$DIR")
 done
 [ -z "$ROOT" ] && exit 0
@@ -69,8 +69,11 @@ fi
 
 MAP="$ROOT/specs/SCENARIOS.md"
 
-# Derive this spec's slug from its parent directory (e.g. specs/003-search/spec.md -> 003-search)
-SLUG=$(basename "$(dirname "$FILE")")
+# The spec's slug is the directory directly under specs/ (specs/003-search/spec.md -> 003-search),
+# not the file's parent (row 110, F199): specs/093-x/checklists/requirements.md named `checklists`
+# and reported a gap for a spec whose rows exist. A file not under specs/<dir>/ keeps the parent.
+SLUG=$(printf '%s\n' "$FILE" | sed -nE 's#^(.*/)?specs/([^/]+)/.+#\2#p')
+[ -n "$SLUG" ] || SLUG=$(basename "$(dirname "$FILE")")
 
 if [ ! -f "$MAP" ]; then
   notice_once PostToolUse "$SID" "scenario:no-map" "Scenario gap: specs/SCENARIOS.md does not exist yet and this spec has interactive behaviour. START A SCENARIO INTERVIEW now (AskUserQuestion, one feature at a time) to capture every use case — happy / edge / adversarial / error / offline — with the user as the completeness check, then write the map with SC-ids. Do NOT invent the scenarios silently and proceed. See .claude/rules/scenarios.md (Scenario gap or drift → START AN INTERVIEW)."
@@ -90,7 +93,7 @@ fi
 #
 # scenario_map_files resolves the layout and lists every file that can hold rows — the index
 # alone under the single-file layout, so projects that never split behave exactly as before.
-_SMR_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+_SMR_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 if [ -r "$_SMR_DIR/scenario-map-layout.sh" ]; then
   . "$_SMR_DIR/scenario-map-layout.sh"
   MAP_FILES=$(scenario_map_files "$ROOT")

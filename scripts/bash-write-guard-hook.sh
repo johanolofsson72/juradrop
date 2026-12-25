@@ -76,7 +76,7 @@
 # SECRETS (FR-015)
 # ----------------
 # The command string is NEVER echoed — not in the deny reason, not in a log, not in an error. A shell
-# command can carry a credential (`op read`, `--password`, a heredoc holding a key) and CLAUDE.md §Secrets
+# command can carry a credential (`op read`, `--password`, a heredoc holding a key) and .claude/docs/security.md
 # forbids values reaching logs or error output. Only DERIVED file paths appear in output.
 #
 # Exit: always 0. A deny is expressed as permissionDecision JSON on stdout, per the hook contract.
@@ -94,15 +94,32 @@ MAX_PATHS=32   # row S5 — the basename-sensitive guards are asked per path, so
 INPUT=$(cat 2>/dev/null || true)
 [ -z "$INPUT" ] && exit 0
 
-HOOK_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+HOOK_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+# FAILS OPEN — AND SAYS SO (spec 083, R3). This hook sits in front of every Bash call, so a parse
+# failure here that denied would stop the shell itself, including the command that installs jq. It
+# allows. Until 083 it allowed in silence at two places (F044: no jq at the field read, a crashed
+# extractor at the parse); both now announce through guard_announce, once per session per cause.
+if ! . "$HOOK_DIR/guard-lib.sh" 2>/dev/null; then
+  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"bash-write-guard cannot load scripts/guard-lib.sh and ALLOWED this command unchecked. Re-run the template sync (it is in CORE_SCRIPTS)."}}'
+  exit 0
+fi
 
 # One jq for the three fields, not one per field (spec 073, R9): every Bash call pays for this line.
 # @sh quotes each value for the shell, so the eval assigns exactly the strings jq read and nothing in a
 # command can escape its quotes. `$(jq -r …)` used to strip trailing newlines from each value; the loop
-# below does the same, so CMD and CWD are the strings they always were.
-FIELDS=$(printf '%s' "$INPUT" | jq -r '@sh "CMD=\(.tool_input.command // "") CWD=\(.cwd // "") TUID=\(.tool_use_id // "")"' 2>/dev/null) || exit 0
+# below does the same, so CMD and CWD are the strings they always were. Without jq, guard_field reads
+# them one at a time through python3 — slower, and only on a machine that has no jq.
 CMD=""; CWD=""; TUID=""
-eval "$FIELDS"
+if [ "$GUARD_PARSER" = jq ]; then
+  FIELDS=$(printf '%s' "$INPUT" | jq -r '@sh "CMD=\(.tool_input.command // "") CWD=\(.cwd // "") TUID=\(.tool_use_id // "")"' 2>/dev/null) \
+    || { guard_announce bash-write-guard "$(guard_cause 4)"; exit 0; }
+  eval "$FIELDS"
+else
+  CMD=$(guard_field .tool_input.command); FRC=$?
+  [ "$FRC" -eq 0 ] || { guard_announce bash-write-guard "$(guard_cause "$FRC")"; exit 0; }
+  CWD=$(guard_field .cwd); TUID=$(guard_field .tool_use_id)
+fi
 NL='
 '
 while [ "${CMD%"$NL"}" != "$CMD" ]; do CMD="${CMD%"$NL"}"; done
@@ -248,7 +265,7 @@ fi
 # eval word — ` -r` alone matched every `grep -rn`, and `eval` matched every `--eval`-less mention.
 NEED_PARSE=$INTERP
 case "$FD_FREE" in *">"*) NEED_PARSE=1 ;; esac
-case "$CMD" in *sed*|*tee*|*cp*|*mv*|*"<<"*) NEED_PARSE=1 ;; esac
+case "$CMD" in *sed*|*tee*|*cp*|*mv*|*"<<"*|ln\ *|*[\ \;\&\|/]ln\ *) NEED_PARSE=1 ;; esac   # ln: spec 083
 [ "$NEED_PARSE" -eq 1 ] || exit 0
 
 # ---------------------------------------------------------------------------
@@ -257,8 +274,9 @@ case "$CMD" in *sed*|*tee*|*cp*|*mv*|*"<<"*) NEED_PARSE=1 ;; esac
 #    One python start for all four lists (spec 073): extract, extract --all, --opaque, --opaque --all
 #    used to be four, and a python start is the most expensive thing this hook does.
 # ---------------------------------------------------------------------------
-COMBINED=$(CMD_TEXT="$CMD" CWD_PATH="${CWD:-$PWD}" python3 "$HOOK_DIR/bash_write_targets.py" --combined 2>/dev/null) || exit 0
-TARGETS=""; ALLRAW=""; OPAQUE=""; OALLRAW=""; OPAQUE_FAILED=0; _sec=""
+COMBINED=$(CMD_TEXT="$CMD" CWD_PATH="${CWD:-$PWD}" python3 "$HOOK_DIR/bash_write_targets.py" --combined 2>/dev/null) \
+  || { guard_announce bash-write-guard "the write-target extractor (python3 scripts/bash_write_targets.py) did not run"; exit 0; }
+TARGETS=""; ALLRAW=""; OPAQUE=""; OALLRAW=""; COPIES=""; OPAQUE_FAILED=0; _sec=""
 while IFS= read -r _l; do
   case "$_l" in
     "@@ opaque-failed") OPAQUE_FAILED=1; continue ;;
@@ -269,6 +287,7 @@ while IFS= read -r _l; do
     extract-all)  ALLRAW="$ALLRAW$_l$NL" ;;
     opaque)       OPAQUE="$OPAQUE$_l$NL" ;;
     opaque-all)   OALLRAW="$OALLRAW$_l$NL" ;;
+    copy)         COPIES="$COPIES$_l$NL" ;;
   esac
 done <<EOF
 $COMBINED
@@ -298,7 +317,7 @@ Two caps because there are two questions. The three pipeline guards decide from 
 Past either cap it stops rather than guessing: waving a write through unmeasured is the exact failure this guard exists to remove.
 
 Split the command into smaller writes, or make the edits with the Edit tool, which is gated the same way one file at a time."
-  jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  guard_deny "$REASON"
   exit 0
 fi
 
@@ -340,11 +359,13 @@ Two ways on, and neither is a bypass:
   * If you are only READING it — use cat, sed -n, grep or the Read tool. None of those is an
     interpreter carrying a program, so none of them reaches this arm.
 
-The guard's own reason follows.
+The guard's own reason follows.${OVER:+
+
+Not every candidate was checked:${OVER}}
 
 ────────────────────────────────────────────────────────────
 ${INNER}"
-    jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+    guard_deny "$REASON"
     exit 0
   fi
     # The provenance line has to be true, and there are two different truths here. The pipeline guards
@@ -361,6 +382,28 @@ Target: ${target}
 Guard:  scripts/${guard}
 
 Its own reason follows. Note the coverage bound it states: this route hands it a path and no bytes, so unlike the Edit route it cannot tell a tick from any other write to specs/INDEX.md. Answering about the file is the conservative half of that trade — the alternative is that \`sed -i\` is the silent way past a gate the Edit tool enforces, which is the defect row H7b exists to remove.
+
+────────────────────────────────────────────────────────────
+${INNER}"
+        ;;
+      trust-anchor-guard-hook.sh)
+        REASON="BLOCKED — a shell command was about to write state that stands for a developer's decision.
+
+Target: ${target}
+Guard:  scripts/${guard}
+
+The guard's own reason follows (spec 088).
+
+────────────────────────────────────────────────────────────
+${INNER}"
+        ;;
+      settings-edit-guard-hook.sh)
+        REASON="BLOCKED — a shell command was about to write a settings file that wires the hooks.
+
+Target: ${target}
+Guard:  scripts/${guard}
+
+The guard's own reason follows (spec 089).
 
 ────────────────────────────────────────────────────────────
 ${INNER}"
@@ -388,23 +431,47 @@ The gate is the same one Edit/Write/MultiEdit have always passed through; before
 ${INNER}"
         ;;
     esac
-  jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  guard_deny "$REASON"
   exit 0
+}
+
+# The synthetic payload a delegate is asked with. Path only — except for a cp whose single source is
+# a regular file (spec 083, R7, F035): then the source's bytes go along as `content`, exactly as a
+# Write would carry them, so core-machinery's byte-identity check (spec 039) can pass a copy of the
+# template's own file. The bytes are read now; the cp runs after this hook, from the same file.
+payload_for() {     # $1 = target path
+  local target="$1" src="" line
+  if [ -n "$COPIES" ]; then
+    while IFS= read -r line; do
+      [ "${line#*$'\t'}" = "$target" ] && { src="${line%%$'\t'*}"; break; }
+    done <<EOF
+$COPIES
+EOF
+  fi
+  if [ -f "$src" ]; then    # no -n test: [ -f "" ] is false, and `-n && -f` -> `||` was equivalent (spec 100)
+    case "$GUARD_PARSER" in
+      jq) jq -n --arg p "$target" --rawfile c "$src" '{tool_input: {file_path: $p, content: $c}}' 2>/dev/null && return 0 ;;
+      python3) python3 -c 'import json,sys
+c = open(sys.argv[2], "rb").read().decode("utf-8", "replace")
+print(json.dumps({"tool_input": {"file_path": sys.argv[1], "content": c}}))' "$target" "$src" 2>/dev/null && return 0 ;;
+    esac
+  fi
+  printf '{"tool_input":{"file_path":%s}}' "$(guard_json_str "$target")"
 }
 
 # Ask one guard list about one list of paths. First deny wins and never returns.
 ask_list() {        # $1 = newline-separated paths, $2... = guard filenames
   local paths="$1"; shift
   [ -z "$paths" ] && return 0
-  local target guard OUT INNER
+  local target guard OUT INNER PAYLOAD
   while IFS= read -r target; do
     [ -z "$target" ] && continue
+    PAYLOAD=$(payload_for "$target")
     for guard in "$@"; do
       [ -f "$HOOK_DIR/$guard" ] || continue
-      OUT=$(printf '{"tool_input":{"file_path":%s}}' "$(jq -Rn --arg p "$target" '$p')" \
-              | bash "$HOOK_DIR/$guard" 2>/dev/null)
+      OUT=$(printf '%s' "$PAYLOAD" | bash "$HOOK_DIR/$guard" 2>/dev/null)
       [ -z "$OUT" ] && continue
-      INNER=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+      INNER=$(guard_field .hookSpecificOutput.permissionDecisionReason "$OUT" 2>/dev/null)
       [ -z "$INNER" ] && continue
       emit_and_exit "$guard" "$target" "$INNER"
     done
@@ -413,7 +480,11 @@ $paths
 EOF
 }
 
-BASENAME_GUARDS="core-machinery-guard-hook.sh core-owed-tick-guard-hook.sh"
+# trust-anchor (spec 088, R3) answers about a spec's acceptance.md and the two .git trust stores; with a
+# path and no bytes it cannot tell a case edit from a forged Confirmed line, so it denies the shell route.
+# settings-edit (spec 089, R5) answers about the three settings files that wire the hooks; with a path
+# and no bytes it cannot tell a permissions edit from an unwired hook, so it denies the shell route too.
+BASENAME_GUARDS="core-machinery-guard-hook.sh core-owed-tick-guard-hook.sh trust-anchor-guard-hook.sh settings-edit-guard-hook.sh"
 PATH_GUARDS="spec-register-guard-hook.sh pipeline-state-guard-hook.sh spec-interview-guard-hook.sh"
 
 # shellcheck disable=SC2086
@@ -436,7 +507,10 @@ ask_list "$REPS" $PATH_GUARDS
 #
 #    Silent when the region names nothing guarded, which is the overwhelming majority of one-liners.
 # ---------------------------------------------------------------------------
-[ "$OPAQUE_FAILED" -eq 1 ] && exit 0      # the separate --opaque process used to fail here: allow
+if [ "$OPAQUE_FAILED" -eq 1 ]; then      # the opaque scan crashed: allow, and say so (spec 083, R3)
+  guard_announce bash-write-guard "the opaque-interpreter scan of the extractor failed"
+  exit 0
+fi
 OREPS=$(printf '%s\n' "$OPAQUE" | sed '1d' | sed '/^$/d')
 [ -z "$OREPS" ] && exit 0
 OALLP=$(printf '%s' "$OALLRAW" | sed '1d' | sed '/^$/d')
@@ -465,4 +539,6 @@ ask_list "$OALLP" $BASENAME_GUARDS
 # shellcheck disable=SC2086
 ask_list "$OREPS" $PATH_GUARDS
 
+# Nothing checked was refused, but a cap was hit: the remainder is allowed, and that is said (H3).
+[ -n "$OVER" ] && guard_announce bash-write-guard "the opaque-pass cap was hit${OVER}"
 exit 0

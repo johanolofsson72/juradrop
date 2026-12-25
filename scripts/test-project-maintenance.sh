@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Self-test for scripts/project-maintenance.sh — the abandoned-agent-worktree section (spec 007bk).
 #
 # Travels with the script into every project, for the same reason test-project-freshness.sh and
@@ -84,6 +85,12 @@ mkfix() {
   # a passing pair; C40-C45 take them away or change their exit on purpose.
   printf '#!/bin/bash\nexit 0\n' > "$d/scripts/validate-portability.sh"
   : > "$d/scripts/portability_audit.py"
+  # Spec 086: these sections now say when their CORE script is missing ([SETUP]), so every fixture
+  # carries a passing stub; C120-C134 take them away or change them on purpose.
+  printf '#!/bin/bash\nexit 0\n' > "$d/scripts/validate-no-sigpipe-assertions.sh"
+  printf '#!/bin/bash\nexit 0\n' > "$d/scripts/register-convergence.sh"
+  : > "$d/scripts/carve_audit.py"
+  printf '#!/bin/bash\nexit 0\n' > "$d/scripts/validate-hooks.sh"
   printf '%s' "$d"
 }
 
@@ -268,6 +275,36 @@ OUT=$(run "$D")
 expect_contains "C13 space in a memory filename — counted, not split" \
   "2 agent-memory file(s) exist only inside them" "$OUT"
 
+# ------------------------- G1 — an agent that strands its memory in a worktree (spec 087, F009)
+# memory: plus isolation: worktree is reported per file. Each key alone is fine, a key below the
+# frontmatter is prose, and a frontmatter with no closing --- is not judged.
+D=$(mkfix g1)
+AG="$D/.claude/agents"
+mkdir -p "$AG"
+printf -- '---\nname: both\nmemory: project\nisolation: worktree\n---\nbody\n' > "$AG/both.md"
+printf -- '---\nname: mem\nmemory: project\n---\nbody\n'                       > "$AG/mem.md"
+printf -- '---\nname: iso\nisolation: worktree\n---\nbody\n'                    > "$AG/iso.md"
+printf -- '---\nname: prose\nmemory: project\n---\nisolation: worktree\n'       > "$AG/prose.md"
+printf -- '---\nname: open\nmemory: project\nisolation: worktree\n'             > "$AG/open.md"
+OUT=$(run "$D"); RC=$?
+expect_contains "G1 memory + worktree — [AGENTS] finding"     "[AGENTS]" "$OUT"
+expect_contains "G1 memory + worktree — names the file"       "agents/both.md" "$OUT"
+expect_absent   "G1 memory alone — not reported"              "agents/mem.md" "$OUT"
+expect_absent   "G1 worktree alone — not reported"            "agents/iso.md" "$OUT"
+expect_absent   "G1 key below the frontmatter — not reported" "agents/prose.md" "$OUT"
+expect_absent   "G1 unclosed frontmatter — not judged"        "agents/open.md" "$OUT"
+expect_rc       "G1 memory + worktree — non-zero exit" 1 "$RC"
+rm "$AG/both.md"
+OUT=$(run "$D"); RC=$?
+expect_absent "G1 none combine — no [AGENTS] finding" "[AGENTS]" "$OUT"
+expect_rc     "G1 none combine — clean exit" 0 "$RC"
+# The template's own agents are what every project syncs: none of them may combine the two.
+D=$(mkfix g1t)
+mkdir -p "$D/.claude/agents"
+cp "$DIR"/../.claude/agents/*.md "$D/.claude/agents/"
+OUT=$(run "$D")
+expect_absent "G1 template agents — none combine memory: with isolation: worktree" "[AGENTS]" "$OUT"
+
 # ===================================================================================================
 # The mutation section (section 5). Added after a measured audit found three defects in twelve lines,
 # on the only command a default project has that asks for a mutation run at all.
@@ -286,7 +323,7 @@ mkfix_mut() { # mkfix_mut <name> <break or "none">
   # helper that does it and one .cs file for `**/*.cs` to match. Without them every arm here would
   # carry a pattern finding for a reason its name does not state.
   printf 'class App {}\n' > "$d/proj/App.cs"
-  cp "$DIR/stryker_guard.py" "$d/scripts/stryker_guard.py"
+  cp "$DIR/stryker_guard.py" "$DIR/bash_write_targets.py" "$d/scripts/"
   if [ "$2" = "none" ]; then
     printf '%s\n' '{ "stryker-config": { "project": "App.csproj", "mutate": ["**/*.cs"] } }' > "$d/stryker-config.json"
   else
@@ -513,7 +550,7 @@ mkbig() { # mkbig FILE — a map file past the 25 KB canary
 open_map_lines() { grep -E '^- \[ \] F[0-9]+ ' "$1/specs/FINDINGS.md" 2>/dev/null | grep -cF "scenario-map canary: $2 "; }
 
 # --- C31: single-file map over the canary — split hint, recorded once as debt ---------------------
-D=$(mkfix c31); cp "$DIR/finding.sh" "$D/scripts/"; mkbig "$D/specs/SCENARIOS.md"
+D=$(mkfix c31); cp "$DIR/finding.sh" "$DIR/max-id-in-refs.sh" "$D/scripts/"; mkbig "$D/specs/SCENARIOS.md"
 OUT=$(run "$D"); RC=$?
 expect_contains "C31 single-file map — the hint says split"        "split it per .claude/rules/scenarios.md" "$OUT"
 expect_absent   "C31 single-file map — not the INDEX archiver"     "archive-completed-rows" "$OUT"
@@ -527,7 +564,7 @@ expect_rc       "C32 second pass — still one open finding" 1 "$(open_map_lines
 expect_absent   "C32 second pass — no 'recorded' note"      "recorded in specs/FINDINGS.md" "$OUT"
 
 # --- C33: split layout, one oversize feature file — named, with the feature-file hint -------------
-D=$(mkfix c33); cp "$DIR/finding.sh" "$D/scripts/"
+D=$(mkfix c33); cp "$DIR/finding.sh" "$DIR/max-id-in-refs.sh" "$D/scripts/"
 mkdir -p "$D/specs/scenarios"; printf '# Scenario map (index)\n' > "$D/specs/SCENARIOS.md"
 printf '# small\n' > "$D/specs/scenarios/001-small.md"; mkbig "$D/specs/scenarios/002-big.md"
 OUT=$(run "$D")
@@ -536,7 +573,7 @@ expect_rc       "C33 the feature file is recorded" 1 "$(open_map_lines "$D" spec
 expect_rc       "C33 the small index is not" 0 "$(open_map_lines "$D" specs/SCENARIOS.md)"
 
 # --- C34: a map under the canary — nothing recorded, no ledger created -----------------------------
-D=$(mkfix c34); cp "$DIR/finding.sh" "$D/scripts/"; mkdir -p "$D/specs"; printf '# small map\n' > "$D/specs/SCENARIOS.md"
+D=$(mkfix c34); cp "$DIR/finding.sh" "$DIR/max-id-in-refs.sh" "$D/scripts/"; mkdir -p "$D/specs"; printf '# small map\n' > "$D/specs/SCENARIOS.md"
 OUT=$(run "$D"); RC=$?
 expect_absent   "C34 small map — no CONTEXT-COST line" "[CONTEXT-COST]" "$OUT"
 if [ -f "$D/specs/FINDINGS.md" ]; then bad "C34 small map — no ledger created" "no specs/FINDINGS.md" "created"; else ok "C34 small map — no ledger created"; fi
@@ -1053,6 +1090,10 @@ mkratchet() { # mkratchet DIR NAME BODY — a ratchet script with the given body
 }
 
 # --- C88: a failing ratchet is a finding with its name, exit code and output (AC1) ------------------
+# The fixture name below is ighweld's own ratchet, and the expect line quotes it path-shaped, which the
+# [unlisted] scanner reads as a dependency. It is a fixture, not a call; this line says so, so a
+# project that owns the real script can still tick.
+# template-autosync: optional-project-script scripts/check-silent-catches.sh
 D=$(mkfix c88); mkratchet "$D" check-silent-catches.sh 'echo "3 silent catch(es) over the floor of 0"; exit 1'
 OUT=$(run "$D"); RC=$?
 expect_contains "C88 failing ratchet — a RATCHET finding"        "[RATCHET] scripts/check-silent-catches.sh failed (exit 1)" "$OUT"
@@ -1081,12 +1122,12 @@ expect_rc       "C91 the pass did not wait for it" 0 "$( [ $((T1 - T0)) -lt 5 ];
 expect_rc       "C91 verdict is red" 1 "$RC"
 
 # --- C92: a reasoned skip marker keeps it from running and says why (AC4) ---------------------------
-D=$(mkfix c92); mkratchet "$D" check-env.sh '# maintenance: skip needs the production .env
+D=$(mkfix c92); mkratchet "$D" check-fixture-env.sh '# maintenance: skip needs the production .env
 echo ran > .ratchet-ran; exit 1'
 OUT=$(run "$D"); RC=$?
 expect_absent   "C92 skipped — no finding"                       "[RATCHET]" "$OUT"
 expect_rc       "C92 skipped — never executed" 1 "$( [ -f "$D/.ratchet-ran" ]; echo $?)"
-expect_contains "C92 the note names the ratchet and the reason"  "scripts/check-env.sh — needs the production .env" "$OUT"
+expect_contains "C92 the note names the ratchet and the reason"  "scripts/check-fixture-env.sh — needs the production .env" "$OUT"
 expect_rc       "C92 verdict is green" 0 "$RC"
 
 # --- C93: a skip marker with no reason is ignored, and the note says so (AC5) -----------------------
@@ -1095,6 +1136,25 @@ echo "lazy ratchet ran"; exit 1'
 OUT=$(run "$D"); RC=$?
 expect_contains "C93 reasonless skip — it ran and failed"        "[RATCHET] scripts/check-lazy.sh failed (exit 1)" "$OUT"
 expect_contains "C93 the note says the marker was ignored"       "scripts/check-lazy.sh: skip marker has no reason — ignored" "$OUT"
+
+# --- 099-R1: exit 77 is "precondition absent", a listed skip, never a finding (ighweld F166) ---------
+D=$(mkfix r099a); mkratchet "$D" check-api-up.sh 'echo "probing :5175"; echo "API not up on :5175"; echo; exit 77'
+OUT=$(run "$D"); RC=$?
+expect_absent   "099-R1 exit 77 — no RATCHET finding"            "[RATCHET]" "$OUT"
+expect_contains "099-R1 exit 77 — listed as precondition absent" "1 of 1 ratchet(s) skipped, precondition absent (exit 77):" "$OUT"
+expect_contains "099-R1 the reason is its last output line"      "scripts/check-api-up.sh — API not up on :5175" "$OUT"
+expect_rc       "099-R1 exit 77 alone — verdict is green" 0 "$RC"
+D=$(mkfix r099b); mkratchet "$D" check-quiet.sh 'exit 77'
+OUT=$(run "$D")
+expect_contains "099-R1 exit 77 with no output says so"          "scripts/check-quiet.sh — (no output)" "$OUT"
+# control: any other non-zero is still a failure, and its text names both ways out
+D=$(mkfix r099c); mkratchet "$D" check-usage.sh 'echo "usage: $0 <service> <digest>" >&2; exit 3'
+OUT=$(run "$D"); RC=$?
+expect_contains "099-R1 exit 3 is still a failure"               "[RATCHET] scripts/check-usage.sh failed (exit 3)" "$OUT"
+expect_contains "099-R1 the failure names exit 77"               "exit 77 when that is absent" "$OUT"
+expect_contains "099-R1 the failure names the skip marker"       "maintenance: skip <why>" "$OUT"
+expect_absent   "099-R1 a failure is not listed as absent"       "precondition absent (exit 77)" "$OUT"
+expect_rc       "099-R1 exit 3 — verdict is red" 1 "$RC"
 
 # --- C94: no ratchets, no ratchet output (AC6) — and a non-.sh check file is not one -----------------
 D=$(mkfix c94); printf '12\n' > "$D/scripts/check-e2e-typecheck.floor"
@@ -1175,6 +1235,535 @@ expect_rc       "C100 the backup is untouched"            0 "$( [ -f "$D/.stryke
 expect_rc       "C100 dotnet never invoked"               1 "$( [ -f "$D/dotnet-ran" ]; echo $?)"
 expect_rc       "C100 mutation not stamped"               0 "$(grep -cx mutation "$D/stamped" 2>/dev/null)"
 expect_rc       "C100 verdict is red"                     1 "$RC"
+
+
+# ------------------------------------------------ C101-C108 — operator survivors (spec 085, R3)
+# Each arm below exists because scripts/run-mutation-gate.sh flipped one operator on the named line
+# and every case above still passed. They pin the decision the operator makes, not the prose around it.
+
+# --- C101: register-bytes answers -> its parts and moves replace the stock hint (line ~421, -n) ---
+D=$(mkfix c101); mkdir -p "$D/specs"
+awk 'BEGIN { for (i = 0; i < 400; i++) printf "- [x] %03d — row-%d — light — padding padding padding padding\n", i, i }' > "$D/specs/INDEX.md"
+printf '%s\n' '#!/bin/bash' 'echo "total=30000"' 'echo "rows=27000 share=90 over=0"' 'echo "history=1500 share=5 entries=3 over=0"' 'echo "prose=1500 share=5"' 'echo "move=rows scripts/archive-completed-rows.sh"' > "$D/scripts/register-bytes.sh"
+OUT=$(run "$D")
+expect_contains "C101 085-AC-3 register-bytes output becomes the hint" "rows 90%, history 5%, prose 5%. rows: scripts/archive-completed-rows.sh" "$OUT"
+expect_absent   "C101 085-AC-3 the stock hint is not used"            "(rows), scripts/archive-spec-history.sh --keep 5 (history)" "$OUT"
+
+# --- C102: register-bytes prints nothing -> the stock hint and the finding stay (line ~421, -n) ---
+D=$(mkfix c102); mkdir -p "$D/specs"; cp "$TMP/c101/specs/INDEX.md" "$D/specs/INDEX.md"
+printf '#!/bin/bash\nexit 0\n' > "$D/scripts/register-bytes.sh"
+OUT=$(run "$D"); RC=$?
+expect_contains "C102 085-AC-3 silent register-bytes keeps the stock hint" "Trim: scripts/archive-completed-rows.sh (rows), scripts/archive-spec-history.sh --keep 5 (history)" "$OUT"
+expect_absent   "C102 085-AC-3 no 'every part complies' note"           "every part complies" "$OUT"
+expect_rc       "C102 085-AC-3 still a finding"                          1 "$RC"
+
+# A traceability stub: prints $2 lines, exits $1. Needs specs/SCENARIOS.md to arm the section.
+trace_stub() { # trace_stub <dir> <exit> <output>
+  mkdir -p "$1/specs"; printf '# Scenarios\n' > "$1/specs/SCENARIOS.md"
+  printf '#!/bin/bash\nprintf "%%s\\n" "%s"\nexit %s\n' "$3" "$2" > "$1/scripts/validate-scenario-traceability.sh"
+}
+
+# --- C103: the coverage line is relayed as a note; a run without one adds none (line ~473) ----------
+D=$(mkfix c103); trace_stub "$D" 0 "coverage: 3 of 5 claimed rows referenced by a test"
+OUT=$(run "$D"); RC=$?
+expect_contains "C103 085-AC-3 coverage line relayed as a note" "[TRACEABILITY] coverage: 3 of 5 claimed rows" "$OUT"
+expect_rc       "C103 085-AC-3 coverage is a note, not a finding" 0 "$RC"
+D=$(mkfix c103b); trace_stub "$D" 0 "nothing to report"
+OUT=$(run "$D")
+expect_absent   "C103 085-AC-3 no coverage line, no TRACEABILITY note" "[TRACEABILITY]" "$OUT"
+
+# --- C104: duplicate ids are a finding with their count; a zero count is not (line ~483) -----------
+D=$(mkfix c104); trace_stub "$D" 6 "duplicate — one id on more than one row; an id is a permanent handle (2):"
+OUT=$(run "$D"); RC=$?
+expect_contains "C104 085-AC-3 two duplicate ids are a finding" "[TRACEABILITY] 2 scenario id(s) appear on more than one row" "$OUT"
+expect_rc       "C104 085-AC-3 duplicates turn the run red"     1 "$RC"
+D=$(mkfix c104b); trace_stub "$D" 0 "duplicate — one id on more than one row; an id is a permanent handle (0):"
+OUT=$(run "$D"); RC=$?
+expect_absent   "C104 085-AC-3 a zero duplicate count is no finding" "scenario id(s) appear on more than one row" "$OUT"
+expect_rc       "C104 085-AC-3 a zero duplicate count stays clean"   0 "$RC"
+
+# A spec-kit install: a project manifest, a register, one speckit skill, and init-options.json ($2).
+sk_fix() { # sk_fix <name> <init-options JSON>
+  d=$(mkfix "$1")
+  : > "$d/Cargo.toml"; mkdir -p "$d/specs" "$d/.specify" "$d/.claude/skills/speckit-specify"
+  printf '# Spec register\n\n## Specs\n\n- [ ] 001 — a — light — goal\n' > "$d/specs/INDEX.md"
+  printf '%s\n' "$2" > "$d/.specify/init-options.json"
+  printf '%s' "$d"
+}
+
+# --- C105: an unstamped install is named as unstamped; a 1.x one is silent (line ~740, -z) ---------
+D=$(sk_fix c105 '{ "ai": "claude" }')
+OUT=$(run "$D")
+expect_contains "C105 085-AC-3 no speckit_version is named as unstamped" "records no speckit_version" "$OUT"
+expect_absent   "C105 085-AC-3 not misread as an ancient version"       "is well behind the 1.x line" "$OUT"
+D=$(sk_fix c105b '{ "ai": "claude", "speckit_version": "1.0.2" }')
+OUT=$(run "$D")
+expect_absent   "C105 085-AC-3 a 1.x install raises no SPECKIT finding"  "[SPECKIT]" "$OUT"
+
+# --- C106: mutation_break_of on a missing config echoes nothing and succeeds (line ~958) -----------
+# The caller only reads stdout today, but "no config" is the documented no-break case, not an error:
+# the contract is "echoes the integer break, or nothing", and a non-zero return would trip any
+# caller that ever tests it.
+MBO=$(sed -n '/^mutation_break_of() {/,/^}/p' "$MAINT")
+MBO_OUT=$( eval "$MBO"; mutation_break_of "$TMP/no-such-stryker-config.json" ); MBO_RC=$?
+expect_rc       "C106 085-AC-3 missing config returns 0"     0 "$MBO_RC"
+expect_rc       "C106 085-AC-3 missing config echoes nothing" "" "$MBO_OUT"
+printf '{ "stryker-config": { "thresholds": { "break": 77 } } }\n' > "$TMP/c106-stryker-config.json"
+MBO_OUT=$( eval "$MBO"; mutation_break_of "$TMP/c106-stryker-config.json" )
+expect_rc       "C106 085-AC-3 present config echoes its break" 77 "$MBO_OUT"
+
+# --- C107: the fast E2E census — exit 1 is drift, exit 0 is silent (line ~1303, -eq) ---------------
+# The census is written into the fixture below, never called from the project; the [unlisted] scanner
+# reads the path as a dependency, which kept rocky's core-owed-tick-guard red. Same exit as C88.
+# template-autosync: optional-project-script scripts/e2e-gate-census.py
+D=$(mkfix c107)
+printf '%s\n' 'import sys' 'print("census"); print("---"); print("Ledger drift: FooTests.cs added")' 'sys.exit(1)' > "$D/scripts/e2e-gate-census.py"
+OUT=$(run "$D"); RC=$?
+expect_contains "C107 085-AC-3 census exit 1 is a drift finding" "[GATE LEDGER] The E2E gate ledger has drifted" "$OUT"
+expect_contains "C107 085-AC-3 the drift detail is relayed"      "Ledger drift: FooTests.cs added" "$OUT"
+expect_rc       "C107 085-AC-3 drift turns the run red"          1 "$RC"
+D=$(mkfix c107b); printf 'import sys\nsys.exit(0)\n' > "$D/scripts/e2e-gate-census.py"
+OUT=$(run "$D"); RC=$?
+expect_absent   "C107 085-AC-3 census exit 0 is silent" "[GATE LEDGER]" "$OUT"
+expect_rc       "C107 085-AC-3 census exit 0 stays clean" 0 "$RC"
+
+# --- C108: register-convergence --carves that cannot run is a finding; exit 0 is not (line ~1358) --
+carve_fix() { # carve_fix <name> <exit of --carves>
+  d=$(mkfix "$1"); mkdir -p "$d/specs"; : > "$d/scripts/carve_audit.py"
+  printf '# Spec register\n\n## Specs\n\n- [ ] 001 — a — light — goal\n' > "$d/specs/INDEX.md"
+  printf '#!/bin/bash\n[ "$1" = --carves ] || exit 0\necho "carves: boom"\nexit %s\n' "$2" > "$d/scripts/register-convergence.sh"
+  printf '%s' "$d"
+}
+D=$(carve_fix c108 2)
+OUT=$(run "$D"); RC=$?
+expect_contains "C108 085-AC-3 --carves exit 2 is could-not-run" "register-convergence.sh --carves could not run (exit 2)" "$OUT"
+expect_rc       "C108 085-AC-3 could-not-run turns the run red"  1 "$RC"
+D=$(carve_fix c108b 0)
+OUT=$(run "$D")
+expect_absent   "C108 085-AC-3 --carves exit 0 is silent" "[CARVE SHAPE]" "$OUT"
+
+# --- C109: every pass records a `pass` row in the ledger, rc 0 clean, 1 with findings (line ~1643) --
+# F049: nothing failed when the pass stopped recording itself.
+pass_rc() { awk -F'\t' '$3 == "pass" { r = $5 } END { print r }' "$1/.claude/state/maintenance-runs.tsv" 2>/dev/null; }
+D=$(mkfix c109); cp "$DIR/maintenance_ledger.py" "$D/scripts/maintenance_ledger.py"
+OUT=$(run "$D"); RC=$?
+expect_rc       "C109 085-AC-3 clean fixture exits 0"                0 "$RC"
+expect_rc       "C109 085-AC-3 clean pass recorded with rc 0"        0 "$(pass_rc "$D")"
+D=$(mkfix c109b); cp "$DIR/maintenance_ledger.py" "$D/scripts/maintenance_ledger.py"
+printf 'import sys\nsys.exit(1)\n' > "$D/scripts/e2e-gate-census.py"
+OUT=$(run "$D"); RC=$?
+expect_rc       "C109 085-AC-3 findings fixture exits 1"             1 "$RC"
+expect_rc       "C109 085-AC-3 red pass recorded with rc 1"          1 "$(pass_rc "$D")"
+
+# ================================================ C120-C134 — what a pass did not look at (spec 086)
+fresh_stub() { # fresh_stub <dir> <RESULT line> — a freshness that exits 0 with that RESULT
+  printf '#!/bin/bash\necho " SUMMARY  Secrets: NOT RUN — trufflehog missing"\necho "          Keys:    ok"\necho "%s"\nexit 0\n' "$2" \
+    > "$1/scripts/project-freshness.sh"
+}
+# --- C120/C121: freshness exit 0 over NOT SCANNED is not clean (F033) -------------------------------
+D=$(mkfix c120); fresh_stub "$D" " RESULT: no findings, but NOT SCANNED: trufflehog — see above. That is not clean."
+OUT=$(run "$D"); RC=$?
+expect_contains "C120 a secret pass NOT SCANNED is a finding"        "[SECRETS/DEPS] NOT SCANNED" "$OUT"
+expect_contains "C120 it quotes the secrets status"                  "Secrets: NOT RUN — trufflehog missing" "$OUT"
+expect_rc       "C120 the run is red"                                1 "$RC"
+D=$(mkfix c121); fresh_stub "$D" " RESULT: no findings, but NOT SCANNED: deps(Gemfile.lock) — see above. That is not clean."
+OUT=$(run "$D"); RC=$?
+expect_contains "C121 unchecked manifests alone are a note"          "dependency manifests not scanned — deps(Gemfile.lock)" "$OUT"
+expect_absent   "C121 and not a finding"                             "[SECRETS/DEPS]" "$OUT"
+expect_rc       "C121 the run stays clean"                           0 "$RC"
+D=$(mkfix c121b); fresh_stub "$D" " RESULT: clean (no verified credentials, no committed key material, no reported advisories)."
+OUT=$(run "$D"); RC=$?
+expect_absent   "C121b a clean RESULT says nothing"                  "NOT SCANNED" "$OUT"
+
+# --- C122/C123: a missing CORE script in 2c or 6b is a SETUP finding (F032) -------------------------
+D=$(mkfix c122); rm -f "$D/scripts/validate-no-sigpipe-assertions.sh"
+OUT=$(run "$D"); RC=$?
+expect_contains "C122 no SIGPIPE gate — SETUP"                       "[SETUP] SIGPIPE check did not run — scripts/validate-no-sigpipe-assertions.sh missing" "$OUT"
+expect_rc       "C122 the run is red"                                1 "$RC"
+D=$(mkfix c123); mkdir -p "$D/specs"; printf '# Spec register\n\n## Specs\n\n- [ ] 001 — a — spec-only — x\n' > "$D/specs/INDEX.md"
+rm -f "$D/scripts/carve_audit.py"
+OUT=$(run "$D")
+expect_contains "C123 no carve audit with a register — SETUP naming it" "[SETUP] carve shape check did not run — scripts/carve_audit.py missing" "$OUT"
+D=$(mkfix c123b); rm -f "$D/scripts/carve_audit.py" "$D/scripts/register-convergence.sh"
+OUT=$(run "$D")
+expect_absent   "C123b no register, nothing to audit — no carve SETUP" "carve shape check" "$OUT"
+
+# --- C124: a commented config keeps its break (F051) ------------------------------------------------
+D=$(mkfix_mut c124 79); mk_dotnet "$D" 79.50 0
+printf '%s\n' '// thresholds per H2' '{ "stryker-config": { "project": "App.csproj", "mutate": ["**/*.cs"], /* local */ "Thresholds": { "Break": 79, }, } }' > "$D/stryker-config.json"
+OUT=$(run_full "$D")
+expect_absent   "C124 a commented config's break (79) is read, so 79.50 passes its own gate" "[MUTATION]" "$OUT"
+
+# --- C125-C128: the hook check runs every pass (F001/F003) ------------------------------------------
+D=$(mkfix c125); rm -f "$D/scripts/validate-hooks.sh"
+OUT=$(run "$D"); RC=$?
+expect_contains "C125 no hook check — SETUP"                         "[SETUP] hook check did not run — scripts/validate-hooks.sh missing" "$OUT"
+expect_rc       "C125 the run is red"                                1 "$RC"
+D=$(mkfix c126); printf '#!/bin/bash\necho "UNRESOLVED user SessionStart: unexpanded variable in the script path x"\necho "hooks: 3 command hook(s) from 1 file(s), 1 finding(s)"\nexit 1\n' > "$D/scripts/validate-hooks.sh"
+OUT=$(run "$D"); RC=$?
+expect_contains "C126 an unresolved hook is a HOOKS finding"         "[HOOKS] hook command(s) that will fail" "$OUT"
+expect_contains "C126 the finding line is carried"                   "UNRESOLVED user SessionStart" "$OUT"
+expect_absent   "C126 the summary line is not"                       "hooks: 3 command hook(s)" "$OUT"
+expect_rc       "C126 the run is red"                                1 "$RC"
+D=$(mkfix c127); printf '#!/bin/bash\necho "validate-hooks: python3 not found"\nexit 2\n' > "$D/scripts/validate-hooks.sh"
+OUT=$(run "$D")
+expect_contains "C127 a hook check that cannot run says so"          "[HOOKS] scripts/validate-hooks.sh could not run (exit 2)" "$OUT"
+D=$(mkfix c128); cp "$DIR/validate-hooks.sh" "$DIR/hook_audit.py" "$D/scripts/"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"bash \\"$CLAUDE_PROJECT_DIR/scripts/gone.sh\\""}]}]}}\n' > "$D/.claude/settings.json"
+mkdir -p "$D/home"; OUT=$(run "$D" HOOK_AUDIT_HOME="$D/home")
+expect_contains "C128 the real check names a missing project hook"   "script not found" "$OUT"
+
+# --- C129-C134: CORE self-tests under --full (F023) -------------------------------------------------
+core_fix() { # core_fix <name> <rc of test-a> — a synced fixture whose core-gates.sh lists two tests
+  local d; d=$(mkfix "$1"); : > "$d/.claude/.template-sync"
+  printf '#!/bin/bash\nprintf "test-a.sh\\ntest-b.sh\\n"\n' > "$d/scripts/core-gates.sh"
+  printf '#!/bin/bash\necho "a: tail line"\nexit %s\n' "$2" > "$d/scripts/test-a.sh"
+  printf '#!/bin/bash\nexit 0\n' > "$d/scripts/test-b.sh"
+  printf '%s' "$d"
+}
+D=$(core_fix c129 0)
+OUT=$(run "$D"); expect_absent "C129 a plain pass does not run CORE self-tests" "CORE self-test" "$OUT"
+OUT=$(run_full "$D"); RC=$?
+expect_contains "C130 --full runs them and counts the green"         "CORE self-tests: 2 of 2 green" "$OUT"
+D=$(core_fix c131 3)
+OUT=$(run_full "$D"); RC=$?
+expect_contains "C131 a red CORE self-test is a finding"             "[CORE SELF-TEST] 1 of 2 CORE self-test(s) not green" "$OUT"
+expect_contains "C131 it names the test and its exit"                "scripts/test-a.sh exit 3" "$OUT"
+expect_contains "C131 with its tail"                                 "a: tail line" "$OUT"
+expect_contains "C131 and points at the template register"           "template's register" "$OUT"
+D=$(core_fix c132 0); rm -f "$D/scripts/test-b.sh"
+OUT=$(run_full "$D")
+expect_contains "C132 a listed test that is missing is SETUP"        "[SETUP] CORE self-test(s) core-gates.sh lists are missing — scripts/test-b.sh" "$OUT"
+D=$(core_fix c133 0); printf '#!/bin/bash\necho "core-gates.sh: cannot list"\nexit 2\n' > "$D/scripts/core-gates.sh"
+OUT=$(run_full "$D")
+expect_contains "C133 a core-gates.sh that cannot answer is SETUP"   "[SETUP] CORE self-tests did not run — scripts/core-gates.sh exit 2" "$OUT"
+# [106] F203: stdout is the list, stderr the reason. gawk's warning read through 2>&1 became a test name.
+D=$(core_fix c106a 0); printf '#!/bin/bash\necho "awk: warning: escape sequence" >&2\nprintf "test-a.sh\\ntest-b.sh\\n"\n' > "$D/scripts/core-gates.sh"
+OUT=$(run_full "$D")
+expect_absent   "[106] a stderr line from core-gates.sh is not a test name" "awk: warning" "$OUT"
+expect_contains "[106] …and the two listed tests still run green"            "CORE self-tests: 2 of 2 green" "$OUT"
+D=$(core_fix c106b 0); printf '#!/bin/bash\necho "core-gates.sh: the table is malformed" >&2\nexit 2\n' > "$D/scripts/core-gates.sh"
+OUT=$(run_full "$D")
+expect_contains "[106] a refusal quotes its stderr reason"                   "the table is malformed" "$OUT"
+D=$(core_fix c134 3); rm -f "$D/.claude/.template-sync"
+OUT=$(run_full "$D")
+expect_contains "C134 the template (no sync stamp) does not run them" "CORE self-tests: not run — no .claude/.template-sync" "$OUT"
+expect_absent   "C134 so its red test is not reported here"          "[CORE SELF-TEST]" "$OUT"
+if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
+  D=$(core_fix c135 0); printf '#!/bin/bash\nsleep 30\n' > "$D/scripts/test-a.sh"
+  OUT=$( cd "$D" && chmod +x scripts/*.sh; MAINTENANCE_CORE_TEST_TIMEOUT=1 PATH="$D/bin:$PATH" bash "$MAINT" --full 2>&1 )
+  expect_contains "C135 a CORE self-test past its bound is a finding, not a pass" "scripts/test-a.sh timed out after 1s" "$OUT"
+fi
+
+# ------------------------------------------------ C136-C142 — operator survivors (spec 092, R5)
+# path_without NAME... — $PATH with every directory that holds NAME swapped for a symlink farm of it
+# without NAME. Everything else stays reachable, so the script under test still finds git, python3, awk.
+path_without() {
+  local out="" dir n hit farm old_ifs=$IFS
+  IFS=:
+  for dir in $PATH; do
+    IFS=$old_ifs
+    hit=0; for n in "$@"; do [ -e "$dir/$n" ] && hit=1; done
+    if [ "$hit" -eq 1 ]; then
+      farm=$(mktemp -d "$TMP/pathfarm.XXXXXX")
+      ln -s "$dir"/* "$farm"/ 2>/dev/null
+      for n in "$@"; do rm -f "$farm/$n"; done
+      dir=$farm
+    fi
+    out="$out${out:+:}$dir"
+    IFS=:
+  done
+  IFS=$old_ifs
+  printf '%s' "$out"
+}
+EMPTY_BIN="$TMP/empty-bin"; mkdir -p "$EMPTY_BIN"
+
+# --- C136: --if-due with nothing due exits 0 and says so (line ~352, exit 0) -------------------------
+D=$(mkfix c136)
+printf '#!/bin/bash\n[ "$1" = --any ] && exit 1\nexit 0\n' > "$D/scripts/maintenance-due.sh"
+OUT=$( cd "$D" && chmod +x scripts/*.sh; bash "$MAINT" --if-due 2>&1 ); RC=$?
+expect_rc       "092 L352 C136 --if-due with nothing due exits 0" 0 "$RC"
+expect_contains "092 L352 C136 and says nothing is due"          "nothing due — skipped" "$OUT"
+
+# --- C137: two in-progress rows are a REGISTER finding; one is not (line ~659, -gt / &&) -------------
+D=$(mkfix c137); mkdir -p "$D/specs"
+printf '# Spec register\n\n## Specs\n\n- [/] 001 — a — light — x\n- [/] 002 — b — light — y\n' > "$D/specs/INDEX.md"
+OUT=$(run "$D")
+expect_contains "092 L659 C137 two [/] rows are a finding" "[REGISTER] 2 rows marked in-progress" "$OUT"
+D=$(mkfix c137b); mkdir -p "$D/specs"
+printf '# Spec register\n\n## Specs\n\n- [/] 001 — a — light — x\n- [ ] 002 — b — light — y\n' > "$D/specs/INDEX.md"
+OUT=$(run "$D")
+expect_absent   "092 L659 C137 one [/] row is no finding" "rows marked in-progress" "$OUT"
+
+# --- C138: mutation_break_of without python3 or without the guard prints nothing, returns 0 (~1081) --
+printf '{ "stryker-config": { "thresholds": { "break": 77 } } }\n' > "$TMP/c138-stryker-config.json"
+mkdir -p "$TMP/c138-noguard" "$TMP/c138-guard/scripts"
+printf 'print(99)\n' > "$TMP/c138-guard/scripts/stryker_guard.py"
+if command -v python3 >/dev/null 2>&1; then
+  MBO_OUT=$( cd "$TMP/c138-noguard" && eval "$MBO" && mutation_break_of "$TMP/c138-stryker-config.json" ); MBO_RC=$?
+  expect_rc     "092 L1081 C138 python3 but no stryker_guard.py returns 0"     0 "$MBO_RC"
+  expect_rc     "092 L1081 C138 python3 but no stryker_guard.py echoes nothing" "" "$MBO_OUT"
+fi
+MBO_OUT=$( cd "$TMP/c138-guard" && PATH="$EMPTY_BIN" && eval "$MBO" && mutation_break_of "$TMP/c138-stryker-config.json" ); MBO_RC=$?
+expect_rc       "092 L1081 C138 stryker_guard.py but no python3 returns 0"     0 "$MBO_RC"
+expect_rc       "092 L1081 C138 stryker_guard.py but no python3 echoes nothing" "" "$MBO_OUT"
+
+# --- C139: mutation_modules_under without python3 prints nopython and returns 0 (line ~1098) ---------
+MMU=$(sed -n '/^mutation_modules_under() {/,/^}/p' "$MAINT")
+: > "$TMP/c139-marker"
+MMU_OUT=$( PATH="$EMPTY_BIN" && eval "$MMU" && mutation_modules_under "$TMP/c139-marker" 80 ); MMU_RC=$?
+expect_rc       "092 L1098 C139 no python3 returns 0"        0 "$MMU_RC"
+expect_rc       "092 L1098 C139 no python3 prints nopython"  nopython "$MMU_OUT"
+
+# --- C140-C142: which timeout bounds stryker_guard.py (line ~1150, -z / && / &&) ---------------------
+# A shim timeout records that it was asked, drops `-k 5 <limit>`, and runs the guard. The guard stub
+# answers every call clean, so only the bounding is under test.
+guard_fix() { # guard_fix <name> [shim name...] — a fixture with a clean stryker_guard.py and shims
+  local d n; d=$(mkfix "$1"); shift
+  mkdir -p "$d/bin"
+  printf 'import sys\nsys.exit(0)\n' > "$d/scripts/stryker_guard.py"
+  for n in "$@"; do
+    printf '#!/bin/bash\necho "$*" >> "%s/%s-calls"\nshift 3\nexec "$@"\n' "$d" "$n" > "$d/bin/$n"
+    chmod +x "$d/bin/$n"
+  done
+  printf '%s' "$d"
+}
+guard_run() { ( cd "$1" && chmod +x scripts/*.sh; PATH="$1/bin:$NO_TIMEOUT_PATH" bash "$MAINT" 2>&1 ); }
+if command -v python3 >/dev/null 2>&1; then
+  NO_TIMEOUT_PATH=$(path_without timeout gtimeout)
+  D=$(guard_fix c140 gtimeout)
+  OUT=$(guard_run "$D")
+  expect_contains "092 L1150 C140 gtimeout alone bounds the guard"   "stryker_guard.py configs" "$(cat "$D/gtimeout-calls" 2>/dev/null)"
+  expect_absent   "092 L1150 C140 and no 'ran unbounded' note"       "ran unbounded" "$OUT"
+  D=$(guard_fix c141 timeout)
+  OUT=$(guard_run "$D")
+  expect_contains "092 L1150 C141 timeout alone bounds the guard"    "stryker_guard.py configs" "$(cat "$D/timeout-calls" 2>/dev/null)"
+  expect_absent   "092 L1150 C141 and no 'ran unbounded' note"       "ran unbounded" "$OUT"
+  D=$(guard_fix c142)
+  OUT=$(guard_run "$D")
+  expect_contains "092 L1150 C142 neither: the guard ran unbounded and says so" "scripts/stryker_guard.py ran unbounded" "$OUT"
+else
+  printf '  --   C138a/C140-C142 not exercised: python3 missing\n'
+fi
+
+# ============================================================== spec 093 (F109): the project runner
+# The template's runner prints its break on a `settings:` line and picks its own targets. Section 5 used
+# to call that "reads only stryker.conf.json" and "this config states no break".
+mk_runner() { # mk_runner <name> <settings line or ""> <score> <rc>
+  local d; d=$(mkfix "$1")
+  { printf '#!/bin/bash\n'
+    [ -n "$2" ] && printf 'echo "%s"\n' "$2"
+    printf 'echo "mutation score %s%%"\nexit %s\n' "$3" "$4"; } > "$d/scripts/run-mutation-gate.sh"
+  printf '#!/bin/bash\n[ "$1" = --stamp ] && echo "$2" >> "%s/stamped"\nexit 0\n' "$d" > "$d/scripts/maintenance-due.sh"
+  printf '%s' "$d"
+}
+D=$(mk_runner c136 "settings: break 70, limit max(60, 3 x baseline s), table default" 75.0 0)
+OUT=$(run_full "$D")
+expect_absent   "093-SC-A C136 75 against the runner's break 70 — no score finding" "is below" "$OUT"
+expect_absent   "093-SC-A C136 no stryker.conf.json scope for a runner" "stryker.conf.json" "$OUT"
+expect_rc       "093-SC-A C136 measured, so stamped" 1 "$(grep -cx mutation "$D/stamped" 2>/dev/null)"
+
+D=$(mk_runner c137 "settings: break 70, table default" 60.0 1)
+OUT=$(run_full "$D")
+expect_contains "093-SC-A C137 under the runner's break — a gate failure against it" "against the runner's own break (its settings: line) (70)" "$OUT"
+expect_contains "093-SC-A C137 scope names the runner"           "the project runner decides what it mutates (scripts/run-mutation-gate.sh)" "$OUT"
+expect_contains "093-SC-A C137 the score is the runner's, not Stryker's" "the runner's own score 60.0%" "$OUT"
+expect_absent   "093-SC-A C137 and never called Stryker's"       "Stryker's" "$OUT"
+
+D=$(mk_runner c138 "" 79.0 0)
+OUT=$(run_full "$D")
+expect_contains "093-SC-A C138 no settings line — the default, said as the runner's silence" "the runner printed no break on a settings: line" "$OUT"
+expect_absent   "093-SC-A C138 never 'this config states no break'" "this config states no break" "$OUT"
+
+D=$(mk_runner c139 "settings: break 70" 75.0 0)
+printf '#!/bin/bash\necho "settings: break 70"\necho "test said break 99"\necho "mutation score 75.0%%"\n' > "$D/scripts/run-mutation-gate.sh"
+OUT=$(run_full "$D")
+expect_absent   "093-SC-A C139 a 'break' outside the settings: line is not read" "is below" "$OUT"
+
+# ============================================================== spec 093 (F111): a suite timeout
+SUITE_TEXT='ok   scripts/test-a.sh
+TIMEOUT scripts/test-b.sh — unmeasured after 900s
+suite: 2 scripts'
+D=$(mksuite c143 124)
+OUT=$(run_suite "$D"); RC=$?
+expect_contains "093-SC-C C143 exit 124 is UNMEASURED"            "UNMEASURED (exit 124)" "$OUT"
+expect_contains "093-SC-C C143 the timed-out test is named"       "TIMEOUT scripts/test-b.sh" "$OUT"
+expect_absent   "093-SC-C C143 never called failed"               "failed (exit" "$OUT"
+expect_absent   "093-SC-C C143 never called green"                "suite green" "$OUT"
+expect_rc       "093-SC-C C143 not stamped" 0 "$(stamped_suite "$D")"
+expect_rc       "093-SC-C C143 the job is still owed — a finding" 1 "$RC"
+
+SUITE_TEXT='FAIL scripts/test-a.sh
+TIMEOUT scripts/test-b.sh — unmeasured after 900s
+suite: 2 scripts'
+D=$(mksuite c144 1)
+OUT=$(run_suite "$D")
+expect_contains "093 C144 a red run is still failed"              "failed (exit 1)" "$OUT"
+expect_contains "093 C144 and its timeouts are counted apart"     "1 more timed out and are unmeasured" "$OUT"
+
+# ============================================ spec 100 (F124, F138): survivors on three guarded lines
+# Each pair below pins both halves of a two-part guard, so a `&&`->`||` or a negated file test on the
+# line changes what is said.
+
+# :703, the allium census runs only when the census script AND a spec.allium both exist.
+D=$(mkfix c150); mkdir -p "$D/specs/001-a"; : > "$D/specs/001-a/spec.allium"
+printf '#!/bin/bash\necho "3 baseline(s) with errors"\nexit 1\n' > "$D/scripts/allium-census.sh"
+OUT=$(run "$D")
+expect_contains "[100] project-maintenance.sh:703 census and a baseline — the backlog is noted" "[note] 3 baseline(s) with errors" "$OUT"
+rm -f "$D/specs/001-a/spec.allium"
+OUT=$(run "$D")
+expect_absent   "[100] project-maintenance.sh:703 census without a baseline — census not run" "baseline(s) with errors" "$OUT"
+rm -f "$D/scripts/allium-census.sh"; : > "$D/specs/001-a/spec.allium"
+OUT=$(run "$D")
+expect_absent   "[100] project-maintenance.sh:703 a baseline without the census — nothing said" "allium census" "$OUT"
+
+# :1051, `npx stryker run` is the command only for a package.json that names @stryker-mutator/core.
+# Without --full nothing runs; the clean line says a mutation pass was skipped only when a command exists.
+D=$(mkfix c151); printf '{ "devDependencies": { "@stryker-mutator/core": "8.0.0" } }\n' > "$D/package.json"
+OUT=$(run "$D")
+expect_contains "[100] project-maintenance.sh:1051 a Stryker package.json — a mutation command exists" "(mutation pass skipped — use --full)" "$OUT"
+printf '{ "devDependencies": { "jest": "29.0.0" } }\n' > "$D/package.json"
+OUT=$(run "$D")
+expect_absent   "[100] project-maintenance.sh:1051 a package.json without Stryker — no mutation command" "mutation pass skipped" "$OUT"
+
+# :1523, a census wrapper that exits 0 is silent; one that exits 1 is a [CENSUS] finding.
+D=$(mkfix c152)
+printf '#!/bin/bash\necho "all four censuses green"\nexit 0\n' > "$D/scripts/e2e-wait-audit.sh"
+OUT=$(run "$D"); RC=$?
+expect_absent   "[100] project-maintenance.sh:1523 a green census adds no finding" "[CENSUS]" "$OUT"
+expect_rc       "[100] project-maintenance.sh:1523 a green census — clean exit" 0 "$RC"
+printf '#!/bin/bash\necho "tests/E2E/Waits.cs: drift"\nexit 1\n' > "$D/scripts/e2e-wait-audit.sh"
+OUT=$(run "$D"); RC=$?
+expect_contains "[100] project-maintenance.sh:1523 a red census is a finding" "[CENSUS] A drift census is RED" "$OUT"
+expect_rc       "[100] project-maintenance.sh:1523 a red census — exit 1" 1 "$RC"
+
+# ============================================================== [107] maintenance report honesty
+HAVE_TIMEOUT=0
+{ command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; } && HAVE_TIMEOUT=1
+NO_TIMEOUT_PATH=$(path_without timeout gtimeout)
+
+# R1 (F181, F224): a FAIL early in a long suite loop is quoted, not cut off with the tail.
+SUITE_TEXT=$(printf 'ok   scripts/test-a.sh\nFAIL scripts/test-early.sh\n'; i=0; while [ $i -lt 28 ]; do i=$((i+1)); printf 'ok   scripts/test-%s.sh\n' "$i"; done; printf 'suite: 30 scripts')
+D=$(mkdecl c107a 1); printf 'sh tests/run.sh\n' > "$D/.claude/.suite-command"
+OUT=$(run_suite "$D")
+expect_contains "[107] R1 an early FAIL line is quoted"              "  FAIL scripts/test-early.sh" "$OUT"
+expect_contains "[107] R1 the failure lines are counted"              "failure lines (1):" "$OUT"
+expect_contains "[107] R1 the tail is still quoted after them"        "suite: 30 scripts" "$OUT"
+SUITE_TEXT=$(i=0; while [ $i -lt 45 ]; do i=$((i+1)); printf 'FAIL scripts/test-%s.sh\n' "$i"; done; printf 'TIMEOUT scripts/test-slow.sh — unmeasured\n  Failed Ns.Test [3 ms]\nnot ok 7 - thing\nsuite: 48 scripts')
+D=$(mkdecl c107b 1); printf 'sh tests/run.sh\n' > "$D/.claude/.suite-command"
+OUT=$(run_suite "$D")
+expect_contains "[107] R1 FAIL, TIMEOUT, Failed and not ok all count" "failure lines (48):" "$OUT"
+expect_contains "[107] R1 more than 40 is capped with a count"        "… and 8 more failure line(s)" "$OUT"
+expect_absent   "[107] R1 the 41st line is not quoted"               "  FAIL scripts/test-41.sh" "$OUT"
+SUITE_TEXT=$(printf 'build broke\nsomething fail-ish happened\nexit')
+D=$(mkdecl c107c 1); printf 'sh tests/run.sh\n' > "$D/.claude/.suite-command"
+OUT=$(run_suite "$D")
+expect_absent   "[107] R1 no failure line — no failure-lines header"  "failure lines" "$OUT"
+expect_contains "[107] R1 …and the tail is quoted as before"          "build broke" "$OUT"
+SUITE_TEXT='20 passed, 0 failed'
+
+# R2 (F202): a pass stopped by a signal still reports, and leaves its entries in the git dir.
+mk_interruptible() { # mk_interruptible NAME — check-a fails, check-b signals readiness and sleeps
+  local d; d=$(mkfix "$1")
+  mkratchet "$d" check-a.sh 'echo "a broke"; exit 1'
+  mkratchet "$d" check-b.sh "touch '$d/.ready'; sleep 1; exit 0"
+  chmod +x "$d"/scripts/*.sh
+  printf '%s' "$d"
+}
+interrupt_pass() { # interrupt_pass DIR SIGNAL — run the pass, send SIGNAL once check-b is running
+  ( cd "$1" && exec bash "$MAINT" > "$1/.out" 2>&1 ) & local pid=$! n=0
+  while [ ! -f "$1/.ready" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+  kill "-$2" "$pid" 2>/dev/null; wait "$pid"
+}
+D=$(mk_interruptible c107d); interrupt_pass "$D" TERM; RC=$?; OUT=$(cat "$D/.out")
+expect_rc       "[107] R2 TERM — exit 128+15"                          143 "$RC"
+expect_contains "[107] R2 TERM — the header says it was interrupted"   "INTERRUPTED by SIGTERM — partial report, 1 finding(s) before the stop" "$OUT"
+expect_contains "[107] R2 TERM — the finding before the stop is printed" "[RATCHET] scripts/check-a.sh failed (exit 1)" "$OUT"
+expect_contains "[107] R2 TERM — says nothing was stamped"             "Nothing was stamped" "$OUT"
+expect_contains "[107] R2 TERM — the partial file holds the finding"   "check-a.sh failed" "$(cat "$D/.git/maintenance-report.partial" 2>/dev/null)"
+D=$(mk_interruptible c107e); interrupt_pass "$D" KILL
+expect_contains "[107] R2 SIGKILL — the partial file survives with the finding" "check-a.sh failed" "$(cat "$D/.git/maintenance-report.partial" 2>/dev/null)"
+D=$(mkfix c107f); mkratchet "$D" check-a.sh 'echo "a broke"; exit 1'
+OUT=$(run "$D")
+expect_rc       "[107] R2 a pass that reaches its verdict removes the partial file" 1 "$( [ -e "$D/.git/maintenance-report.partial" ]; echo $?)"
+D=$(mkfix c107g); rm -rf "$D/.git"; OUT=$(run "$D"); RC=$?
+expect_rc       "[107] R2 outside a git repository the pass still completes" 0 "$RC"
+OUT=$( cd "$D" && bash "$MAINT" --quiet 2>&1 ); RC=$?
+expect_rc       "[107] a clean --quiet pass exits 0 (mutation survivor, line 2002)" 0 "$RC"
+expect_rc       "[107] …and prints nothing"                            0 "$( [ -z "$OUT" ]; echo $?)"
+
+# R3 (F204): the mutation run is bounded, and the bare tool is refused when it cannot be.
+if [ "$HAVE_TIMEOUT" -eq 1 ]; then
+  D=$(mkfix_mut c107h 79); printf '#!/bin/bash\necho "Stryker.NET starting"\nsleep 20\n' > "$D/bin/dotnet"; chmod +x "$D/bin/dotnet"
+  T0=$(date +%s); OUT=$(MAINTENANCE_MUTATION_TIMEOUT=1 run_full "$D"); T1=$(date +%s)
+  expect_contains "[107] R3 a run past its bound is UNMEASURED"         "[MUTATION] UNMEASURED — \`dotnet stryker\` did not finish within 1s" "$OUT"
+  expect_contains "[107] R3 …and quotes what it printed"                "Stryker.NET starting" "$OUT"
+  expect_rc       "[107] R3 the pass did not wait the 20 s out"         0 "$( [ $((T1 - T0)) -lt 15 ]; echo $?)"
+  D=$(mkfix_mut c107i 79); mk_dotnet "$D" 90.00 0
+  OUT=$(MAINTENANCE_MUTATION_TIMEOUT=abc run_full "$D")
+  expect_absent   "[107] R3 a non-number bound falls back, the run completes" "[MUTATION]" "$OUT"
+fi
+D=$(mkfix_mut c107j 79); mk_dotnet_ran "$D"
+OUT=$( cd "$D" && chmod +x scripts/*.sh; PATH="$D/bin:$NO_TIMEOUT_PATH" bash "$MAINT" --full 2>&1 )
+expect_contains "[107] R3 no timeout binary — the bare tool is refused" "[MUTATION] NOT RUN — no timeout or gtimeout to bound \`dotnet stryker\`" "$OUT"
+expect_rc       "[107] R3 …and never started"                          1 "$( [ -f "$D/dotnet-ran" ]; echo $?)"
+D=$(mkfix_mut c107k 79); mk_dotnet "$D" 90.00 0
+printf '#!/bin/bash\necho "settings: break 79"\ndotnet stryker\n' > "$D/scripts/run-mutation-gate.sh"
+OUT=$( cd "$D" && chmod +x scripts/*.sh; PATH="$D/bin:$NO_TIMEOUT_PATH" bash "$MAINT" --full 2>&1 )
+expect_contains "[107] R3 no timeout binary — a project runner still runs, with a note" "could not bound scripts/run-mutation-gate.sh" "$OUT"
+expect_absent   "[107] R3 …and is not refused"                         "[MUTATION] NOT RUN" "$OUT"
+
+# R4 (F191): exit-77 skips are counted, and a ratchet that skips itself pass after pass is a finding.
+D=$(mkfix c107l); mkratchet "$D" check-up.sh 'echo "API not up"; exit 77'; mkratchet "$D" check-ok.sh 'exit 0'
+OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3)
+expect_contains "[107] R4 the note counts skipped of started"          "1 of 2 ratchet(s) skipped, precondition absent (exit 77):" "$OUT"
+expect_absent   "[107] R4 pass 1 of 3 — no finding yet"                "[RATCHET]" "$OUT"
+OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3)
+expect_absent   "[107] R4 pass 2 of 3 — no finding yet"                "[RATCHET]" "$OUT"
+OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3); RC=$?
+expect_contains "[107] R4 pass 3 reaches the cap — a finding"          "[RATCHET] scripts/check-up.sh has skipped itself (exit 77) on 3 passes in a row" "$OUT"
+expect_rc       "[107] R4 …and the verdict is red"                     1 "$RC"
+mkratchet "$D" check-up.sh 'exit 0'; OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3)
+expect_absent   "[107] R4 a run that is not 77 — no finding"           "[RATCHET]" "$OUT"
+expect_absent   "[107] R4 …and the streak is reset"                   "check-up.sh" "$(cat "$D/.git/claude-ratchet-absent" 2>/dev/null)"
+mkratchet "$D" check-up.sh 'exit 77'; OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3)
+expect_absent   "[107] R4 after a reset, one skip is not a finding"    "[RATCHET]" "$OUT"
+mkratchet "$D" check-up.sh '# maintenance: skip offline this week
+exit 77'
+OUT=$(run "$D" MAINTENANCE_RATCHET_ABSENT_CAP=3)
+expect_contains "[107] R4 a marker-skipped ratchet keeps its count"    "1 check-up.sh" "$(cat "$D/.git/claude-ratchet-absent" 2>/dev/null)"
+D=$(mkfix c107m); mkratchet "$D" check-x.sh "echo ran > '$D/.ran'; exit 0"
+OUT=$( cd "$D" && chmod +x scripts/*.sh; PATH="$NO_TIMEOUT_PATH" bash "$MAINT" --unattended 2>&1 )
+expect_contains "[107] R4 --unattended with no bound — none run, one finding" "[RATCHET] NOT RUN — --unattended and no timeout or gtimeout, so none of 1 ratchet(s) ran" "$OUT"
+expect_rc       "[107] R4 …and the ratchet never started"              1 "$( [ -f "$D/.ran" ]; echo $?)"
+OUT=$( cd "$D" && chmod +x scripts/*.sh; PATH="$NO_TIMEOUT_PATH" bash "$MAINT" 2>&1 )
+expect_rc       "[107] R4 attended with no bound — it still runs"     0 "$( [ -f "$D/.ran" ]; echo $?)"
+
+# R5a (F200): the duplicate scan is pointed at this project.
+D=$(mkfix c107n); mkdir -p "$D/specs" "$D/bin"; printf '# Spec register\n\n## Specs\n\n- [ ] 001 — a — light — b\n' > "$D/specs/INDEX.md"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s/.sim-args"\nexit 0\n' "$D" > "$D/scripts/register-similarity.sh"
+printf '#!/bin/bash\n[ "$1" = --stamp ] && echo "$2" >> "%s/stamped"\nexit 0\n' "$D" > "$D/scripts/maintenance-due.sh"
+OUT=$(run_full "$D")
+SIM_ARGS=$(tr '\n' ' ' < "$D/.sim-args" 2>/dev/null)
+expect_contains "[107] R5a --dir is passed"                            "--dir " "$SIM_ARGS"
+expect_contains "[107] R5a …and it is this project, open-only"        "/c107n --open-only " "$SIM_ARGS"
+expect_contains "[107] R5a a scan that ran is stamped"                 "similarity" "$(cat "$D/stamped" 2>/dev/null)"
+
+# Spec 109 (F171 class): survivors of the 2026-11-17 mutation sample.
+# Section 3a: the quality-gate bench runs only when --bench-quality-gates asks for it.
+D=$(mkfix c109q); : > "$D/scripts/quality_gates.py"
+printf '#!/bin/bash\n: > "%s/.benched"\necho "x nightly y"\nexit 0\n' "$D" > "$D/scripts/quality-gate-bench.sh"
+run "$D" >/dev/null
+expect_rc "[109] section 3a: no --bench-quality-gates, no bench"       1 "$( [ -f "$D/.benched" ]; echo $?)"
+( cd "$D" && bash "$MAINT" --bench-quality-gates >/dev/null 2>&1 )
+expect_rc "[109] section 3a: --bench-quality-gates runs the bench"     0 "$( [ -f "$D/.benched" ]; echo $?)"
+# Section 4: attempt state older than a day is swept; today's stays.
+D=$(mkfix c109a); mkdir -p "$D/.claude/state/attempts"
+: > "$D/.claude/state/attempts/old"; touch -t 200001010000 "$D/.claude/state/attempts/old"
+: > "$D/.claude/state/attempts/fresh"
+run "$D" >/dev/null
+expect_rc "[109] section 4: a day-old attempt file is swept"           1 "$( [ -f "$D/.claude/state/attempts/old" ]; echo $?)"
+expect_rc "[109] section 4: …and today's is kept"                       0 "$( [ -f "$D/.claude/state/attempts/fresh" ]; echo $?)"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

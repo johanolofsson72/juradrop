@@ -28,10 +28,14 @@
 #   - the tool call carries no file path
 #   - ALLOW_CORE_MACHINERY_EDIT=1 (deliberate override; says so rather than hiding)
 #   - the path is not under <root>/scripts/ or <root>/.claude/rules/
-#   - no git root, or the root has no .claude/
+#   - no git root, or the root has no .claude/ and this hook is not installed in it
 #   - the root IS the template repository (that is where the change belongs)
-#   - the root has no scripts/template-autosync.sh (no sync, so no owner to defer to)
-#   - the classifier says not CORE, or cannot answer at all
+#   - the root has no scripts/template-autosync.sh AND shows no sign of being synced: no
+#     .claude/.template-sync, no specs/INDEX.md, and this hook not running from its scripts/.
+#     A synced project whose sync script is gone is DENIED (spec 098 R3, F141): deleting one
+#     file used to turn this guard off without a word.
+#   - the classifier says not CORE, or cannot answer at all (announced)
+#   - the root walk could not ask git (announced per file, spec 098 R4)
 #   - the write leaves the file byte-identical to the template clone's copy (spec 039)
 #
 # Fails OPEN, deliberately, and the other way round from pipeline-state-guard. That
@@ -51,14 +55,37 @@ INPUT=$(cat)
 # jq to find that out. A match only means "look properly"; the case statements below still decide.
 # Bounded to small payloads: bash's matchers are slow on long strings (a 200 KB Write took longer to
 # scan than jq takes to start), so a large payload skips this and pays exactly what it paid before.
+#
+# Spec 083 widened it to "scripts/" and "rules/" without the leading slash (a relative path has none)
+# and to "..", which can climb into scripts/ from a path that does not name it. Spec 090 (R2) folds
+# case, because macOS opens SCRIPTS/x.sh as scripts/x.sh, and sends a path that is or runs through a
+# symlink to the parser, because docs/tools -> ../scripts hides the directory's name (F082, F083).
+. "${BASH_SOURCE[0]%/*}/guard-precheck.sh" 2>/dev/null || guard_precheck_link() { return 0; }
 if [ "${#INPUT}" -le 4096 ]; then
+  shopt -s nocasematch
   case "$INPUT" in
-    */scripts/*|*/.claude/rules/*) ;;
-    *) exit 0 ;;
+    *scripts/*|*rules/*|*..*) ;;
+    *) guard_precheck_link "$INPUT" || exit 0 ;;
   esac
+  shopt -u nocasematch
 fi
-FILE=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
+
+HOOK_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# FAILS OPEN — AND SAYS SO (spec 083, R3; the rationale is the paragraph above `set -u`). Before 083 a
+# missing jq emptied FILE and this guard allowed without a word (F044).
+if ! . "$HOOK_DIR/guard-lib.sh" 2>/dev/null; then
+  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"core-machinery-guard cannot load scripts/guard-lib.sh and ALLOWED this edit unchecked. Re-run the template sync (it is in CORE_SCRIPTS)."}}'
+  exit 0
+fi
+FILE=$(guard_field .tool_input.file_path); FRC=$?
+if [ "$FRC" -ne 0 ]; then
+  guard_announce core-machinery-guard "$(guard_cause "$FRC")"
+  exit 0
+fi
 [ -z "$FILE" ] && exit 0
+# The path a write would land on (spec 083, R4, F040): `x/../scripts/<core>.sh`, `//scripts/…` and a
+# relative path all used to miss the prefix test below and pass as not-CORE.
+FILE=$(guard_canon "$FILE")
 
 # ------------------------------------------------------------------- the override
 # Named in the deny text below, and deliberately an environment variable rather than
@@ -69,7 +96,7 @@ FILE=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null
 if [ "${ALLOW_CORE_MACHINERY_EDIT:-0}" = "1" ]; then
   case "$FILE" in
     */scripts/*|*/.claude/rules/*)
-      jq -n --arg f "$FILE" '{hookSpecificOutput: {additionalContext: ("core-machinery-guard: ALLOW_CORE_MACHINERY_EDIT=1 is set, so the edit to " + $f + " proceeds. If this file turns out to be CORE machinery, the next template sync overwrites it — land the change in the template as well, or it is gone.")}}' 2>/dev/null
+      guard_context "core-machinery-guard: ALLOW_CORE_MACHINERY_EDIT=1 is set, so the edit to $FILE proceeds. If this file turns out to be CORE machinery, the next template sync overwrites it — land the change in the template as well, or it is gone."
       ;;
   esac
   exit 0
@@ -85,27 +112,46 @@ case "$FILE" in
 esac
 
 # ------------------------------------------------------------------- project root
-DIR=$(dirname "$FILE")
-ROOT=""
-while [ "$DIR" != "/" ] && [ -n "$DIR" ] && [ "$DIR" != "." ]; do
-  if [ -d "$DIR/.git" ]; then ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
-done
+# spec 088 R1 (F090) anchors the walk; spec 090: an empty worktree takes the project's sync.
+guard_core_root "$FILE"
+guard_no_git_announce core-machinery-guard     # spec 105 R1: no .git at a registered root, judged from the project dir
+ROOT=$GUARD_CORE_ROOT; SYNC_ROOT=$GUARD_SYNC_ROOT
+# Spec 098 R4 (F142, developer O3): git could not answer, so the root is a guess. Fail open, aloud, keyed
+# by file so a git that stays slow is heard for every file it lets through (threat model #7).
+if [ -n "$GUARD_GIT_UNSURE" ]; then
+  guard_announce core-machinery-guard "the root walk could not ask git ($GUARD_GIT_UNSURE), so $FILE was not checked"
+  exit 0
+fi
 [ -n "$ROOT" ] || exit 0
-[ -d "$ROOT/.claude" ] || exit 0
+# The running hook living in this root's scripts/ is evidence the project installed it (spec 098 R3,
+# threat model #4): it cannot be deleted without disabling the guard itself.
+[ -d "$SYNC_ROOT/.claude" ] || [ "$HOOK_DIR" -ef "$SYNC_ROOT/scripts" ] || exit 0
 
 # The template repository is where this guard is telling everyone to go, so denying an
-# edit here would be perfectly circular. Identified by origin URL, the same three
-# patterns template-autosync.sh uses — file markers are useless, because the sync
+# edit here would be perfectly circular. Identified by template-identity.sh, as
+# template-autosync.sh does — file markers are useless, because the sync
 # copies scripts/sync-prompt.md and friends into every project it touches. Asked
 # directly rather than by shelling out to the sync, because a guard that consults the
 # sync to decide whether to consult the sync is a loop with no floor.
-case "$(git -C "$ROOT" remote get-url origin 2>/dev/null)" in
-  *johanolofsson72/Claude.git|*johanolofsson72/Claude|*:johanolofsson72/Claude*) exit 0 ;;
-esac
+# Spec 091 R1 (F097): by history, not by the URL alone, which the agent can set. A missing library
+# means no exemption, the strict reading.
+if . "$HOOK_DIR/template-identity.sh" 2>/dev/null && [ "$(template_identity "$SYNC_ROOT")" = template ]; then
+  exit 0
+fi
 
-SYNC="$ROOT/scripts/template-autosync.sh"
-[ -f "$SYNC" ] || exit 0
+SYNC="$SYNC_ROOT/scripts/template-autosync.sh"
+# Spec 098 R3 (F141, developer O2): in a project that is visibly synced, a missing sync script is not
+# "not our project". Deleting it used to turn this guard off without a word. Restoring it is a CORE
+# write this guard refuses (an agent-written sync would answer for itself), so the route is the
+# developer's.
+if [ ! -f "$SYNC" ]; then
+  if guard_core_synced "$SYNC_ROOT" "$HOOK_DIR"; then
+    guard_deny "BLOCKED — core-machinery-guard cannot tell whether ${FILE#"$ROOT"/} is CORE machinery: scripts/template-autosync.sh is missing at $SYNC_ROOT, and this project is synced from the template (spec 098 R3).
+
+The sync script is the one list of CORE names. Without it this guard used to allow every edit without a word, so deleting one file turned it off. Ask the developer to restore it with  ! git checkout HEAD -- scripts/template-autosync.sh  (a ! command runs outside the agent's tools), or to rerun the template sync. Then retry the edit."
+  fi
+  exit 0
+fi
 
 REL=${FILE#"$ROOT"/}
 case "$REL" in /*) exit 0 ;; esac      # not under this root after all
@@ -125,9 +171,13 @@ elif command -v gtimeout >/dev/null 2>&1; then TO="gtimeout 5"; fi
 
 REASON_BODY=$($TO bash "$SYNC" --is-core "$REL" 2>/dev/null)
 RC=$?
-# 0 = CORE. 1 = not CORE. Anything else is the classifier failing to answer, and it
-# has to be indistinguishable from "not CORE" here — see the fail-open note above.
-[ "$RC" -eq 0 ] || exit 0
+# 0 = CORE. 1 = not CORE. Anything else is the classifier failing to answer: still an allow (see the
+# fail-open note above), but no longer a silent one (spec 083, GAP-1 from /tla).
+[ "$RC" -eq 1 ] && exit 0
+if [ "$RC" -ne 0 ]; then
+  guard_announce core-machinery-guard "the CORE classifier (scripts/template-autosync.sh --is-core) did not answer (exit $RC; 124 is its 5 s timeout)"
+  exit 0
+fi
 [ -n "$REASON_BODY" ] || exit 0
 
 # ------------------------------------------------------------- where it belongs
@@ -195,7 +245,7 @@ if [ -n "$TEMPLATE_DIR" ]; then
 
 Edit it there, commit and push the template, then bring it here the way every other project gets it:
 
-  bash $ROOT/scripts/template-autosync.sh --force"
+  bash $SYNC_ROOT/scripts/template-autosync.sh --force"
 else
   WHERE="No local template clone was found at \$CLAUDE_TEMPLATE_DIR, ~/repos/Claude or ~/repos/claude.
 Clone it first — scripts/sync-prompt.md Step -1 has the command — then edit $REL there and re-sync."
@@ -220,7 +270,7 @@ A write whose bytes are byte-identical to the template's copy passes this guard 
 
 If you are knowingly making a temporary local repair — restoring work a sync deleted, say — set ALLOW_CORE_MACHINERY_EDIT=1 for the session. It still has to land in the template afterwards, or the next sync takes it back.
 
-This guard is scoped to the CORE set only. Every other file under scripts/ and .claude/rules/ is yours, and the three pipeline guards deliberately leave all of scripts/** open so the tooling can always be repaired."
+This guard is scoped to the CORE set only. Every other file under scripts/ and .claude/rules/ is yours, and the three pipeline guards deliberately leave the project's scripts/** open so the tooling can always be repaired."
 
-jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+guard_deny "$REASON"
 exit 0

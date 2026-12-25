@@ -4,8 +4,8 @@
 # the register MUST exist before any development starts.
 #
 # Allowed without register (so bootstrap can happen):
-#   - The register itself and anything under specs/
-#   - .claude/**, scripts/**
+#   - The register itself and anything under <root>/specs/
+#   - <root>/.claude/**, <root>/scripts/**, <root>/.specify/** (root-anchored since spec 083)
 #   - Markdown, README/CHANGELOG/LICENSE/CLAUDE.md
 #   - .gitignore, .env*, .editorconfig, Dockerfile, docker-compose*
 #   - Anything that is not in the source-code extension allowlist below
@@ -25,7 +25,10 @@ INPUT=$(cat)
 # precheck can never quietly disagree with the test it stands in front of. Markup and stylesheets are
 # source too (spec 032): fundit's 016a shipped a whole static site as .html/.css with no spec at all.
 # The three path guards carry this list byte-identical; test-spec-dir-absent.sh fails if one drifts.
-SOURCE_EXTS='cs|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|php|swift|kt|kts|cpp|cxx|cc|c|h|hpp|hxx|razor|cshtml|vbhtml|vue|svelte|astro|dart|scala|clj|cljs|ex|exs|erl|hrl|fs|fsx|fsi|hs|elm|lua|jl|nim|zig|sh|bash|zsh|pl|pm|html|htm|css|scss|sass|less'
+SOURCE_EXTS='cs|ts|tsx|mts|cts|js|jsx|mjs|cjs|vb|ps1|psm1|groovy|py|go|rs|java|rb|php|swift|kt|kts|cpp|cxx|cc|c|h|hpp|hxx|mm|razor|cshtml|vbhtml|aspx|jsp|ejs|vue|svelte|astro|dart|scala|clj|cljs|ex|exs|erl|hrl|fs|fsx|fsi|hs|elm|lua|jl|nim|zig|coffee|sol|tf|sql|ipynb|sh|bash|zsh|bat|cmd|pl|pm|html|htm|css|scss|sass|less'
+# The raw-text precheck, shared with the other two path guards (guard-precheck.sh, spec 090 R2). If it
+# cannot be loaded every payload goes to the parser, which is slower and never looser.
+. "${BASH_SOURCE[0]%/*}/guard-precheck.sh" 2>/dev/null || guard_precheck_src() { return 0; }
 
 # Cheapest exit first (spec 073, R9). This hook runs on every Edit/Write in every project, and nearly
 # every one of those is to a file it ignores — but the extension test in step 2 needs FILE, and FILE
@@ -39,28 +42,34 @@ SOURCE_EXTS='cs|ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|php|swift|kt|kts|cpp|cxx|
 # Write took longer to scan than jq takes to start — so a large payload skips the precheck and goes
 # straight to the exact test, at exactly the cost it had before.
 if [ "${#INPUT}" -le 4096 ]; then
-  shopt -s nocasematch
-  [[ $INPUT =~ \.($SOURCE_EXTS)\" ]] || exit 0
-  shopt -u nocasematch
+  guard_precheck_src "$INPUT" || exit 0
 fi
 
-FILE=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty' 2>/dev/null)
-[ -z "$FILE" ] && exit 0
+HOOK_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-# 1) Path-based allow list — always pass these through, no register needed
-case "$FILE" in
-  */specs/*) exit 0 ;;
-  */.claude/*) exit 0 ;;
-  */scripts/*) exit 0 ;;
-  */CLAUDE.md|*/CLAUDE.local.md|*/README*|*/LICENSE*|*/CHANGELOG*) exit 0 ;;
-  */.gitignore|*/.env|*/.env.*|*/.editorconfig|*/.gitattributes) exit 0 ;;
-  */Dockerfile|*/docker-compose*|*/.dockerignore) exit 0 ;;
-esac
+# Spec 083: reading, writing and path canonicalisation go through one library. Without it this
+# fail-closed guard cannot read anything, so a payload naming a source file gets a fixed-text deny.
+if ! . "$HOOK_DIR/guard-lib.sh" 2>/dev/null; then
+  guard_precheck_src "$INPUT" || exit 0
+  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"BLOCKED — spec-register-guard cannot load scripts/guard-lib.sh, so it cannot read this tool call. Re-run the template sync (it is in CORE_SCRIPTS). Edits under scripts/, specs/ and .claude/ stay allowed."}}'
+  exit 0
+fi
+
+# FAILS CLOSED when the payload cannot be read (spec 083, R2, O3; F044 found it allowing in silence).
+guard_target_path; FRC=$?             # file_path, or a NotebookEdit's notebook_path (spec 090 R4)
+if [ "$FRC" -ne 0 ]; then
+  guard_precheck_src "$INPUT" || exit 0
+  guard_unreadable_deny spec-register-guard "$(guard_cause "$FRC")"
+  exit 0
+fi
+[ -z "$FILE" ] && exit 0
+FILE=$(guard_canon "$FILE")          # spec 083, R4 (F040)
+
+# 1) Name allow list on the basename; the directory allow list is root-anchored after the walk.
+guard_name_exempt "$FILE" && exit 0
 
 # 2) Extension-based allow list — only block clearly-source-code extensions
-EXT="${FILE##*.}"
-EXT_LC=$(printf '%s' "$EXT" | tr '[:upper:]' '[:lower:]')
-[[ $EXT_LC =~ ^($SOURCE_EXTS)$ ]] || exit 0
+guard_is_source "$FILE" || exit 0      # the extension NTFS reads (spec 090 R3)
 
 # 3) Walk up from the file's dir to the .git boundary, collecting three separate
 #    things. They are separate on purpose: this hook used to conflate the first
@@ -73,41 +82,27 @@ EXT_LC=$(printf '%s' "$EXT" | tr '[:upper:]' '[:lower:]')
 #    the nested bogus register the message asked for.
 #
 #      LANG_MARKER  is this a real project at all (anywhere in the walk)
-#      REGISTER     a specs/INDEX.md anywhere between the file and the git root
+#      REGISTER     the outermost specs/INDEX.md up to the git root (or the project's, past a
+#                   worktree that has none: spec 090 R7)
 #      GIT_ROOT     where a register belongs when there is none
 #
 #    pipeline-state-guard and spec-interview-guard already resolve it this way,
 #    and .claude/rules/spec-register.md requires all three to agree — three gates
 #    that disagree about which spec you are on block work for opposite reasons.
-# Builtin stand-in for `ls "$DIR"/*.csproj >/dev/null 2>&1` (spec 073, R9): true when the glob
-# matched anything. The walk below visits every directory from the file up to the git root, and an
-# `ls` plus a `dirname` per level was most of this hook's own cost — processes, not work.
-has_match() { local f; for f in "$@"; do { [ -e "$f" ] || [ -L "$f" ]; } && return 0; done; return 1; }
-DIR=$(dirname "$FILE")
-LANG_MARKER=""
-REGISTER=""
-GIT_ROOT=""
-while [ "$DIR" != "/" ] && [ -n "$DIR" ] && [ "$DIR" != "." ]; do
-  if [ -z "$LANG_MARKER" ]; then
-    for marker in package.json Cargo.toml go.mod pyproject.toml requirements.txt composer.json Gemfile build.gradle build.gradle.kts pom.xml pubspec.yaml; do
-      if [ -f "$DIR/$marker" ]; then LANG_MARKER="$marker"; break; fi
-    done
-  fi
-  if [ -z "$LANG_MARKER" ]; then
-    if has_match "$DIR"/*.csproj; then LANG_MARKER="*.csproj"; fi
-  fi
-  if [ -z "$LANG_MARKER" ]; then
-    if has_match "$DIR"/*.sln; then LANG_MARKER="*.sln"; fi
-  fi
-  if [ -z "$REGISTER" ] && [ -f "$DIR/specs/INDEX.md" ]; then REGISTER="$DIR/specs/INDEX.md"; fi
-  if [ -d "$DIR/.git" ]; then GIT_ROOT="$DIR"; break; fi
-  # `dirname` without the process: "/a/b" -> "/a", "/a" -> "/", "a" -> ".".
-  case "$DIR" in */*) DIR="${DIR%/*}"; [ -n "$DIR" ] || DIR="/" ;; *) DIR="." ;; esac
-done
+# One walk for the three pipeline guards (guard-lib.sh, guard_walk, spec 090); a linked worktree without
+# its own register inherits the project's (R7).
+guard_walk "$FILE"
+guard_unsure_deny spec-register-guard && exit 0      # spec 098 R4: git could not answer, the root is a guess
+GIT_ROOT=$GUARD_GIT_ROOT; LANG_MARKER=$GUARD_LANG_MARKER; REGISTER=$GUARD_REGISTER
 
 # Not in a git repo OR no language marker in this repo → silent (template/scratch)
 [ -z "$GIT_ROOT" ] && exit 0
 [ -z "$LANG_MARKER" ] && exit 0
+
+# Directory allow list, anchored to the git root (spec 083, R5, F041): the bootstrap paths are the
+# project's own scripts/, specs/, .specify/ and .claude/, not any directory that happens to share a
+# name. `*/scripts/*` let a web project's src/scripts/app.js past this gate.
+guard_walk_exempt "$FILE" && exit 0
 
 # 4) Register check — any register between the file and the git root satisfies it.
 if [ -n "$REGISTER" ]; then
@@ -130,5 +125,5 @@ Bootstrap the register first:
 
 Edits ALLOWED while no register exists: anything under specs/, .claude/**, scripts/**, README/CHANGELOG/LICENSE/CLAUDE.md, .gitignore, .env*, .editorconfig, Dockerfile, docker-compose*, and any non-source-code extension (markdown, yaml, json, toml, etc.). The block is scoped strictly to source code."
 
-jq -n --arg r "$REASON" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+guard_deny "$REASON"
 exit 0

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-core-owed-tick-guard.sh — the gate that refuses a register tick while CORE work is owed,
 # and the [unlisted] detector underneath it.
 #
@@ -98,11 +99,17 @@ run_hook() {          # $1 = file path, $2 = new_string ("" = none), rest = VAR=
   if [ -z "$_new" ]; then
     printf '{"tool_name":"Edit","tool_input":{"file_path":%s}}' "$(jq -Rn --arg p "$_f" '$p')" \
       | env "$@" bash "$HOOK" 2>/dev/null
+    _rc=${PIPESTATUS[1]}
   else
     jq -n --arg p "$_f" --arg n "$_new" \
       '{tool_name:"Edit",tool_input:{file_path:$p,new_string:$n}}' \
       | env "$@" bash "$HOOK" 2>/dev/null
+    _rc=${PIPESTATUS[1]}
   fi
+  # A guard always exits 0: Claude Code reads a PreToolUse decision only on exit 0, so a deny that
+  # exits 1 is an allow. Only the real hook; a sabotage copy may exit as it likes (098 mutation survivors).
+  [ "$HOOK" = "$SELF_DIR/core-owed-tick-guard-hook.sh" ] && [ "$_rc" -ne 0 ] && echo "exit $_rc for $_f" >> "$WORK/nonzero-exits"
+  return 0
 }
 
 decision() { hook_verdict "$1"; }
@@ -192,6 +199,25 @@ else
   bad "an unlisted CORE-shaped script did not block the tick"; info "$OUT"
 fi
 
+# ---- [100] core-owed-tick-guard-hook.sh:286 — the two families, one blank line apart ----------
+# Exactly one blank line above the [unlisted] heading: between the two families when both are owed,
+# and none extra when it is the only one. Prints "ok" or what was found above the heading.
+one_blank_above() {
+  printf '%s\n' "$1" | awk '/^Scripts a CORE file depends on/ { n = NR; exit } { l[NR] = $0 }
+    END { if (!n) print "no heading"; else if (l[n-1] != "") print "no blank line"; else if (l[n-2] == "") print "two blank lines"; else print "ok" }'
+}
+G=$(one_blank_above "$R")
+[ "$G" = ok ] && ok "[100] core-owed-tick-guard-hook.sh:286 — [unlisted] alone: one blank line above its heading" \
+              || { bad "[100] core-owed-tick-guard-hook.sh:286 — [unlisted] alone: $G"; info "$R"; }
+printf 'core script, edited only here\n' > "$UNL/scripts/spec_active.py"     # now [owed] speaks too
+OUT=$(run_hook "$UNL/specs/INDEX.md" "$TICK"); R=$(reason "$OUT")
+case "$R" in *"bytes differ"*"scripts/spec_active.py"*"Scripts a CORE file depends on"*)
+  G=$(one_blank_above "$R")
+  [ "$G" = ok ] && ok "[100] core-owed-tick-guard-hook.sh:286 — both families: one blank line between them" \
+                || { bad "[100] core-owed-tick-guard-hook.sh:286 — both families: $G"; info "$R"; } ;;
+  *) bad "[100] core-owed-tick-guard-hook.sh:286 — both families were not both in the reason"; info "$OUT" ;;
+esac
+
 # ---- a project's own script is not a finding ---------------------------------
 # The negative control for the arm above, and the one that decides whether this block is readable.
 # project-owned-thing.sh has no manifest line either; the difference is that no CORE file depends on it.
@@ -257,9 +283,25 @@ fi
 NOSYNC=$(make_project nosync)
 printf 'edited\n' > "$NOSYNC/scripts/spec_active.py"
 rm -f "$NOSYNC/scripts/template-autosync.sh"
+# Spec 098 R3 (F141, developer O2): this used to pass silently, so deleting one file turned the guard
+# off. A register being ticked is evidence the project is synced; the tick is denied with the route.
 OUT=$(run_hook "$NOSYNC/specs/INDEX.md" "$TICK")
-[ -z "$OUT" ] && ok "no template-autosync.sh: no sync is coming, so nothing is owed" \
-              || { bad "the guard fired with no sync present"; info "$(reason "$OUT")"; }
+if [ "$(decision "$OUT")" = "deny" ]; then
+  ok "098-AC-3 no template-autosync.sh in a synced project: the tick is denied"
+  case "$(reason "$OUT")" in *"template-autosync.sh is missing"*"! git checkout HEAD -- scripts/template-autosync.sh"*)
+      ok "  the reason names the file and the developer's route" ;;
+    *) bad "  the reason lacks the file or the route"; info "$(reason "$OUT")" ;; esac
+else
+  bad "098-AC-3 the guard went silent with the sync deleted"; info "$OUT"
+fi
+OUT=$(run_hook "$NOSYNC/specs/INDEX.md" "$TICK" ALLOW_TICK_WITH_CORE_OWED=1)
+[ "$(decision "$OUT")" = "deny" ] && bad "the developer's override no longer works" || ok "  ALLOW_TICK_WITH_CORE_OWED=1 still lets the developer through"
+SAB3="$WORK/sab3"; mkdir -p "$SAB3"; cp "$SELF_DIR"/*.sh "$SELF_DIR"/*.py "$SAB3"/
+sed 's/^  if guard_core_synced .*then$/  if false; then/' "$HOOK" > "$SAB3/core-owed-tick-guard-hook.sh"
+if cmp -s "$HOOK" "$SAB3/core-owed-tick-guard-hook.sh"; then bad "098-R3 sabotage target not found"; else
+  OUT=$(HOOK="$SAB3/core-owed-tick-guard-hook.sh" run_hook "$NOSYNC/specs/INDEX.md" "$TICK")
+  [ "$(decision "$OUT")" = "deny" ] && bad "098-R3 sabotage: the mutant still denies" || ok "098-R3 sabotage: without the rule a deleted sync lets the tick through again"
+fi
 
 # ---- an unanswerable sync -------------------------------------------------------
 # The one that matters most. A broken classifier must be indistinguishable from "nothing owed" —
@@ -268,7 +310,7 @@ BROKEN=$(make_project broken)
 printf 'edited\n' > "$BROKEN/scripts/spec_active.py"
 printf 'exit 3\n' > "$BROKEN/scripts/template-autosync.sh"
 OUT=$(run_hook "$BROKEN/specs/INDEX.md" "$TICK")
-[ -z "$OUT" ] && ok "a sync that cannot answer fails OPEN" \
+[ "$(hook_verdict "$OUT")" = none ] && ok "a sync that cannot answer fails OPEN (announced since spec 083)" \
               || { bad "a broken sync BLOCKED a tick — the register would be unticket-able"; info "$(reason "$OUT")"; }
 
 # ---- no manifest at all ---------------------------------------------------------
@@ -277,18 +319,34 @@ OUT=$(run_hook "$BROKEN/specs/INDEX.md" "$TICK")
 FRESH=$(make_project fresh)
 rm -f "$FRESH/.claude/.template-sync"
 OUT=$(run_hook "$FRESH/specs/INDEX.md" "$TICK")
-[ -z "$OUT" ] && ok "a never-synced project is silent (no manifest, no claim)" \
+[ "$(hook_verdict "$OUT")" = none ] && ok "a never-synced project is not blocked (no manifest, no claim)" \
               || { bad "the guard fired on a project with no manifest"; info "$(reason "$OUT")"; }
 
 # ---- the template repository ----------------------------------------------------
 # The deny says "go and land it in the template". Denying the tick there would leave the
 # instruction with nowhere to be followed.
+# Spec 091 R1: the template is recognised by its history, so the fixture borrows this clone's objects
+# and moves its branch onto the template's HEAD. Returns 1 when this clone is not the template (a
+# project runs this test too), and the arm then checks only that a URL alone exempts nothing.
+template_history() {
+  _src=$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null) || return 1
+  git -C "$_src" cat-file -e d3cf8238372ce7a37d5d66b115cbcbf9d57bb2b9^{commit} 2>/dev/null || return 1
+  printf '%s\n' "$(git -C "$_src" rev-parse --path-format=absolute --git-common-dir)/objects" >> "$1/.git/objects/info/alternates"
+  git -C "$1" update-ref HEAD "$(git -C "$_src" rev-parse HEAD)"
+}
 TPL=$(make_project tpl)
 printf 'edited\n' > "$TPL/scripts/spec_active.py"
 git -C "$TPL" remote set-url origin "https://github.com/johanolofsson72/Claude.git"
 OUT=$(run_hook "$TPL/specs/INDEX.md" "$TICK")
-[ -z "$OUT" ] && ok "the template repository is exempt — that is where the change belongs" \
-              || { bad "the guard fired inside the template repo"; info "$(reason "$OUT")"; }
+[ "$(decision "$OUT")" = deny ] && ok "the template's URL alone exempts nothing (spec 091 R1)" \
+              || { bad "a project became the template by naming its URL"; info "$OUT"; }
+if template_history "$TPL"; then
+  OUT=$(run_hook "$TPL/specs/INDEX.md" "$TICK")
+  [ -z "$OUT" ] && ok "the template repository is exempt — that is where the change belongs" \
+                || { bad "the guard fired inside the template repo"; info "$(reason "$OUT")"; }
+else
+  printf '        skip: this clone is not the template, so the exempt arm cannot be built\n'
+fi
 
 # ---- nothing is written on the deny path -----------------------------------------
 # FR-012a. Nothing in this family writes when it refuses; the deny text is the record.
@@ -368,6 +426,24 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
 fi
 
 printf '\n%s\n' "----------------------------------------"
+# Spec 098 R4: a root walk that cannot ask git announces and allows, with exit 0, so the notice is read.
+W4=$(make_project w4)
+git -C "$W4" -c user.email=t@example.invalid -c user.name=t -c commit.gpgsign=false commit -qm init --allow-empty
+if git -C "$W4" worktree add -q "$W4/.claude/worktrees/wt" 2>/dev/null; then
+  NOGIT="$WORK/nogit"; mkdir -p "$NOGIT" "$W4/.claude/worktrees/wt/specs"
+  for d in /usr/bin /bin /usr/local/bin /opt/homebrew/bin; do
+    [ -d "$d" ] || continue
+    for x in "$d"/*; do b=${x##*/}; [ "$b" = git ] || [ -e "$NOGIT/$b" ] || ln -s "$x" "$NOGIT/$b" 2>/dev/null; done
+  done
+  OUT=$(run_hook "$W4/.claude/worktrees/wt/specs/INDEX.md" "$TICK" PATH="$NOGIT" CLAUDE_PROJECT_DIR="$W4/.claude/worktrees/wt")
+  case "$OUT" in *"could not ask git"*) ok "098-R4 the tick guard allows aloud when git cannot answer" ;; *) bad "098-R4 no announcement from the tick guard"; info "$OUT" ;; esac
+else
+  info "skip: git worktree add failed here"
+fi
+mkdir -p "$WORK/norepo/specs"
+[ -z "$(run_hook "$WORK/norepo/specs/INDEX.md" "$TICK" CLAUDE_PROJECT_DIR="$WORK/norepo")" ] && ok "a register under no git root: silent" || bad "a register under no git root spoke"
+[ -s "$WORK/nonzero-exits" ] && bad "the hook exited non-zero (a deny would be read as an allow): $(head -3 "$WORK/nonzero-exits")" \
+  || ok "every run of the hook exited 0"
 printf 'pass: %d   fail: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

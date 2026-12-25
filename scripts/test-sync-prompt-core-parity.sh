@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-sync-prompt-core-parity.sh — /project-update must mirror the SAME set of
 # scripts the autosync calls CORE, and must not keep its own copy of the list.
 #
@@ -32,27 +33,14 @@ TA="$SCRIPT_DIR/template-autosync.sh"
 # are SKIPPED and say so; the checks about CORE_SCRIPTS itself still run, because those are about
 # the project's own manifest.
 #
-# The predicate is the same one that gate uses, for the same reason: compare origin against the
-# template slug, fall back to the sync stamp, and exempt nothing when neither answers.
-template_origin() {
-  local top phys
-  top="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel 2>/dev/null)" || return 0
-  phys="$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd -P)" || return 0
-  [ "$top" = "$phys" ] || return 0
-  git -C "$SCRIPT_DIR/.." remote get-url origin 2>/dev/null || true
-}
-ORIGIN="$(template_origin)"
-case "$ORIGIN" in
-  *johanolofsson72/Claude|*johanolofsson72/Claude.git|*johanolofsson72/Claude/|*johanolofsson72/Claude.git/)
-    MODE=template; MODE_WHY="origin is johanolofsson72/Claude" ;;
-  "")
-    if [ -f "$SCRIPT_DIR/../.claude/.template-sync" ]; then
-      MODE=downstream; MODE_WHY=".claude/.template-sync is present — the sync writes it into every target"
-    else
-      MODE=template; MODE_WHY="neither an origin remote nor a sync stamp answers — undecidable, so nothing is skipped"
-    fi ;;
-  *) MODE=downstream; MODE_WHY="origin is $ORIGIN, which is not johanolofsson72/Claude" ;;
-esac
+# The predicate is template-identity.sh's self_test_subject (spec 102), shared with every self-test
+# that reads a template-only file: origin's raw URL against the anchored template spellings, then
+# the sync stamp, and nothing is skipped when neither answers.
+if [ "$(. "$SCRIPT_DIR/template-identity.sh" && self_test_subject "$SCRIPT_DIR/..")" = downstream ]; then
+  MODE=downstream
+else
+  MODE=template
+fi
 PASS=0; FAIL=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
@@ -78,7 +66,7 @@ done < <(bash "$TA" --list-core-scripts 2>/dev/null)
 # 3. sync-prompt.md must ASK, not carry its own list.
 if [ "$MODE" = downstream ]; then
   echo "  SKIP  the four sync-prompt.md checks — this project's copy is not the one /project-update reads"
-  echo "        ($MODE_WHY; the authoritative copy is fetched from GitHub at sync time)"
+  echo "        (the authoritative copy is fetched from GitHub at sync time)"
 else
 grep -q -- '--list-core-scripts' "$SP" \
   && ok "sync-prompt.md derives the list from the template" \
@@ -116,6 +104,6 @@ grep -q 'Refusing to fall back to a hardcoded list' "$SP" \
   || bad "sync-prompt.md has no explicit refusal when the list cannot be read"
 fi
 
-echo "mode: $MODE — $MODE_WHY"
+echo "mode: $MODE"
 echo "sync-prompt-core-parity: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-core-machinery-guard.sh — the guard that refuses an edit the sync would revert.
 #
 # Spec 007ao. `scripts/core-machinery-guard-hook.sh` denies Edit/Write/MultiEdit
@@ -56,6 +57,10 @@ run_hook() {          # $1 = file path, rest = VAR=VAL environment overrides
   env "$@" bash "$HOOK" <<JSON 2>/dev/null
 {"tool_name":"Edit","tool_input":{"file_path":"$_f"}}
 JSON
+  # A guard always exits 0: Claude Code reads a PreToolUse decision only on exit 0, so a deny that
+  # exits 1 is an allow. Run in $( ), so the count goes through a file (098 mutation survivors).
+  _rc=$?; [ "$_rc" -eq 0 ] || echo "exit $_rc for $_f" >> "$WORK/nonzero-exits"
+  return 0
 }
 
 decision() { hook_verdict "$1"; }
@@ -103,11 +108,27 @@ OUT=$(run_hook "$PROJ/.claude/rules/sqlite.md")
 # ---- A5: the template repository itself --------------------------------------
 # The whole deny message says "go and edit it in the template". Denying it there too
 # would leave the instruction with nowhere to be followed.
+# Spec 091 R1: the template is recognised by its history, so the fixture borrows this clone's objects
+# and moves its branch onto the template's HEAD. Returns 1 when this clone is not the template (a
+# project runs this test too), and the arm then checks only that a URL alone exempts nothing.
+template_history() {
+  _src=$(git -C "$SELF_DIR" rev-parse --show-toplevel 2>/dev/null) || return 1
+  git -C "$_src" cat-file -e d3cf8238372ce7a37d5d66b115cbcbf9d57bb2b9^{commit} 2>/dev/null || return 1
+  printf '%s\n' "$(git -C "$_src" rev-parse --path-format=absolute --git-common-dir)/objects" >> "$1/.git/objects/info/alternates"
+  git -C "$1" update-ref HEAD "$(git -C "$_src" rev-parse HEAD)"
+}
 TPL=$(make_project tpl)
 git -C "$TPL" remote set-url origin "https://github.com/johanolofsson72/Claude.git"
 OUT=$(run_hook "$TPL/scripts/spec_active.py")
-[ -z "$OUT" ] && ok "the template repository is exempt — that is where the change belongs" \
-              || { bad "the guard fired inside the template repo"; info "$OUT"; }
+[ -n "$OUT" ] && ok "the template's URL alone exempts nothing (spec 091 R1)" \
+              || bad "a project became the template by naming its URL"
+if template_history "$TPL"; then
+  OUT=$(run_hook "$TPL/scripts/spec_active.py")
+  [ -z "$OUT" ] && ok "the template repository is exempt — that is where the change belongs" \
+                || { bad "the guard fired inside the template repo"; info "$OUT"; }
+else
+  info "skip: this clone's history is not the template's, so the exempt arm cannot be built"
+fi
 
 # ---- A6: a project with no sync ----------------------------------------------
 # No sync script means no sync, which means nothing is coming to overwrite the file.
@@ -154,7 +175,8 @@ fi
 BROKEN=$(make_project broken)
 printf '#!/bin/bash\nexit 77\n' > "$BROKEN/scripts/template-autosync.sh"
 OUT=$(run_hook "$BROKEN/scripts/spec_active.py")
-[ -z "$OUT" ] && ok "a classifier that errors fails open, silently" \
+# Spec 083 (GAP-1): open, but no longer silent — an additionalContext notice, never a decision.
+[ "$(decision "$OUT")" = none ] && ok "a classifier that errors fails open (announced, spec 083)" \
              || { bad "a broken classifier produced a decision"; info "$OUT"; }
 
 # ---- A11: the classifier hangs ------------------------------------------------
@@ -167,7 +189,7 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
   T1=$(date +%s)
   if [ $((T1 - T0)) -lt 15 ]; then ok "a hanging classifier is bounded ($((T1 - T0))s)"
   else bad "a hanging classifier was not bounded ($((T1 - T0))s)"; fi
-  [ -z "$OUT" ] && ok "  and the timeout fails open" || bad "  but produced a decision"
+  [ "$(decision "$OUT")" = none ] && ok "  and the timeout fails open" || bad "  but produced a decision"
 else
   info "no timeout(1) available — the bound arm is skipped, not passed"
 fi
@@ -311,6 +333,85 @@ OUT=$(run_tool Edit "$EI")
 [ "$(decision "$OUT")" = "deny" ] && ok "SC-039-12 an Edit on a missing file is denied" \
                                   || { bad "SC-039-12 an Edit with no current content was allowed"; info "$OUT"; }
 
+# ---- spec 098 R3 (F141): a synced project whose sync script is gone ------------
+printf '\n[098-R3] the sync script deleted from a synced project  (098-AC-3)\n'
+S3=$(make_project s3); rm -f "$S3/scripts/template-autosync.sh"; : > "$S3/.claude/.template-sync"
+OUT=$(run_hook "$S3/scripts/project-specific-thing.sh")
+if [ "$(decision "$OUT")" = "deny" ]; then
+  ok "098-AC-3 the stamp present, the sync gone: a scripts/ edit is denied"
+  R=$(reason "$OUT")
+  case "$R" in *"template-autosync.sh is missing"*) ok "  the reason names the missing file" ;; *) bad "  the reason does not name the file"; info "$R" ;; esac
+  case "$R" in *"! git checkout HEAD -- scripts/template-autosync.sh"*) ok "  and the developer's route" ;; *) bad "  no route in the reason" ;; esac
+else bad "098-AC-3 the guard went silent with the sync deleted"; info "$OUT"; fi
+S3R=$(make_project s3r); rm -f "$S3R/scripts/template-autosync.sh"; mkdir -p "$S3R/specs"; : > "$S3R/specs/INDEX.md"
+[ "$(decision "$(run_hook "$S3R/.claude/rules/sqlite.md")")" = "deny" ] && ok "a register is evidence too" || bad "a register did not count as evidence"
+# Threat model #4: delete the stamp and the register as well; the hook running from the project's own
+# scripts/ is evidence nothing in the tree can take away without disabling the guard.
+S3H=$(make_project s3h); rm -f "$S3H/scripts/template-autosync.sh"
+for f in "$SELF_DIR"/*.sh "$SELF_DIR"/*.py; do case "$f" in */template-autosync.sh) ;; *) cp "$f" "$S3H/scripts/" ;; esac; done
+OUT=$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$S3H/scripts/project-specific-thing.sh" | bash "$S3H/scripts/core-machinery-guard-hook.sh" 2>/dev/null)
+[ "$(decision "$OUT")" = "deny" ] && ok "threat #4: no stamp, no register, the guard installed here: denied" || { bad "threat #4: a project-installed guard went silent"; info "$OUT"; }
+OUT=$(run_hook "$NOSYNC/scripts/project-specific-thing.sh")
+[ -z "$OUT" ] && ok "098-AC-3 a .claude/ with no stamp and no register stays silent (A6 unchanged)" || { bad "an unrelated .claude/ repo is now guarded"; info "$OUT"; }
+if [ -n "${TPL:-}" ] && template_history "$TPL" 2>/dev/null; then
+  rm -f "$TPL/scripts/template-autosync.sh"; : > "$TPL/.claude/.template-sync"
+  OUT=$(run_hook "$TPL/scripts/spec_active.py")
+  [ -z "$OUT" ] && ok "098-AC-3 the template stays exempt with its sync gone" || { bad "098-AC-3 the template is denied"; info "$OUT"; }
+else
+  info "skip: the template half needs this clone's template history"
+fi
+SAB3="$WORK/sab3"; mkdir -p "$SAB3"; cp "$SELF_DIR"/*.sh "$SELF_DIR"/*.py "$SAB3"/
+sed 's/^  if guard_core_synced .*then$/  if false; then/' "$HOOK" > "$SAB3/core-machinery-guard-hook.sh"
+if cmp -s "$HOOK" "$SAB3/core-machinery-guard-hook.sh"; then bad "098-R3 sabotage target not found"; else
+  OUT=$(printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$S3/scripts/project-specific-thing.sh" | bash "$SAB3/core-machinery-guard-hook.sh" 2>/dev/null)
+  [ -z "$OUT" ] && ok "098-R3 sabotage: without the rule the deleted sync silences the guard again" || bad "098-R3 sabotage: the mutant still speaks"
+fi
+
+# ---- spec 098 R4 (F142): the root walk cannot ask git ------------------------------
+printf '\n[098-R4] a linked worktree on a PATH without git  (098-AC-4)\n'
+W4=$(make_project w4)
+git -C "$W4" -c user.email=t@example.invalid -c user.name=t -c commit.gpgsign=false commit -qm init --allow-empty
+git -C "$W4" worktree add -q "$W4/.claude/worktrees/wt" 2>/dev/null
+NOGIT="$WORK/nogit"; mkdir -p "$NOGIT"
+for d in /usr/bin /bin /usr/local/bin /opt/homebrew/bin; do
+  [ -d "$d" ] || continue
+  for x in "$d"/*; do b=${x##*/}; [ "$b" = git ] || [ -e "$NOGIT/$b" ] || ln -s "$x" "$NOGIT/$b" 2>/dev/null; done
+done
+# The stamp the pre-098 code would have read for exactly this notice, planted first (098-AC-4).
+SID="s098-$$"; F4="$(cd -P "$W4" && pwd)/.claude/worktrees/wt/scripts/spec_active.py"
+KEY=$(printf '%s' "guard-announce:core-machinery-guard:the root walk could not ask git (git is not on PATH), so $F4 was not checked" | cksum | tr -d ' ' | cut -c1-24)
+mkdir -p "${TMPDIR:-/tmp}/claude-hook-notices/$SID" && : > "${TMPDIR:-/tmp}/claude-hook-notices/$SID/$KEY"
+OUT=$(printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$SID" "$W4/.claude/worktrees/wt/scripts/spec_active.py" \
+      | (cd "$W4/.claude/worktrees/wt" && env PATH="$NOGIT" CLAUDE_PROJECT_DIR="$W4/.claude/worktrees/wt" bash "$HOOK") 2>/dev/null)
+if [ -d "$W4/.claude/worktrees/wt" ]; then
+  case "$OUT" in *"could not ask git"*"git is not on PATH"*) ok "098-AC-4 the CORE guard allows aloud, naming git, past a planted TMPDIR stamp" ;; *) bad "098-AC-4 no announcement"; info "$OUT" ;; esac
+  [ "$(decision "$OUT")" = "deny" ] && bad "  …but it denied" || ok "  and it does not deny (fail open, O3)"
+  [ -n "$(ls -A "$W4/.git/worktrees/wt/claude-hook-notices/$SID" 2>/dev/null)" ] && ok "  its stamp is in the worktree's git dir" || bad "  no stamp in the git dir"
+  OUT2=$(printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$SID" "$W4/.claude/worktrees/wt/scripts/spec_active.py" \
+        | (cd "$W4/.claude/worktrees/wt" && env PATH="$NOGIT" CLAUDE_PROJECT_DIR="$W4/.claude/worktrees/wt" TMPDIR="${TMPDIR:-/tmp}" bash "$HOOK") 2>/dev/null)
+  [ -z "$OUT2" ] && ok "  the second call in the session is deduplicated (by the git-dir stamp)" || bad "  the second call repeated the notice"
+  printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$W4/.claude/worktrees/wt/scripts/spec_active.py" \
+    | (cd "$W4/.claude/worktrees/wt" && env PATH="$NOGIT" CLAUDE_PROJECT_DIR="$W4/.claude/worktrees/wt" bash "$HOOK") >/dev/null 2>&1
+  [ $? -eq 0 ] && ok "  and exits 0, so the announcement is read" || bad "  the announce path exited non-zero"
+else
+  info "skip: git worktree add failed here"
+fi
+rm -rf "${TMPDIR:-/tmp}/claude-hook-notices/$SID"
+
+printf '\n[105-R1] a synced project whose .git is gone is still judged  (105-AC-2)\n'
+NG=$(make_project ng105); : > "$NG/.claude/.template-sync"; mkdir -p "$NG/specs"; : > "$NG/specs/INDEX.md"; rm -rf "$NG/.git"
+OUT=$(run_hook "$NG/scripts/spec_active.py" CLAUDE_PROJECT_DIR="$NG")
+[ "$(decision "$OUT")" = deny ] && ok "105-AC-2 the CORE edit is denied with no .git" || bad "105-AC-2 the CORE edit was not denied: $(printf '%s' "$OUT" | head -c 120)"
+case "$(reason "$OUT")" in *"has no .git"*) ok "  and the reason says the root has no .git" ;; *) bad "  the reason does not name the missing .git" ;; esac
+OUT=$(run_hook "$NG/scripts/project-specific-thing.sh" CLAUDE_PROJECT_DIR="$NG")
+case "$OUT" in *additionalContext*"has no .git"*) ok "105-R1 a non-CORE edit is allowed aloud, naming the missing .git" ;; *) bad "105-R1 the allow was silent: [$OUT]" ;; esac
+NG2=$(make_project ng105b); rm -rf "$NG2/.git"
+[ -z "$(run_hook "$NG2/scripts/spec_active.py" CLAUDE_PROJECT_DIR="$NG2")" ] && ok "105-R1 control: no register and no stamp is no project (silent)" || bad "105-R1 a loose directory was judged"
+
+mkdir -p "$WORK/norepo/scripts"
+[ -z "$(run_hook "$WORK/norepo/scripts/x.sh" CLAUDE_PROJECT_DIR="$WORK/norepo")" ] && ok "a file under no git root: silent" || bad "a file under no git root spoke"
+[ -s "$WORK/nonzero-exits" ] && { bad "the hook exited non-zero (a deny would be read as an allow)"; info "$(head -5 "$WORK/nonzero-exits")"; } \
+  || ok "every run of the hook exited 0"
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

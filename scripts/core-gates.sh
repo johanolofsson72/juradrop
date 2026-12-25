@@ -26,7 +26,7 @@
 # Scenario ids: none here; scripts/test-core-gates.sh is the proof.
 set -uo pipefail
 export LC_ALL=C
-SD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SD=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # The discovery pattern consultpilot's runner uses. One definition, so two runners cannot disagree
 # about what a gate looks like.
@@ -41,7 +41,11 @@ validate-scenario-traceability.sh|a coverage report whose uncovered direction is
 test-coverage-hook.sh|template-only. A PostToolUse hook that reads hook JSON on stdin; run with no input it waits forever (F004)
 verify-local-llm-hooks.sh|template-only. Needs the template settings.json as an argument and exits 2 without one
 test-install-global-skills.sh|template-only. Tests install-global-skills.sh, which ships to no project
-test-on-linux.sh|template-only. Runs the template suite in a Linux container; needs Docker and the template tree'
+test-update-template.sh|template-only. Tests update-template.sh (spec 082), which drives the template refresh and ships to no project
+test-on-linux.sh|template-only. Runs the template suite in a Linux container; needs Docker and the template tree
+test-doc-dotnet-playwright-apis.sh|template-only. Scans the template docs for Node-only Playwright APIs in C# fences (spec 071); projects receive the fixed docs through sync
+test-doc-secrets-guidance.sh|template-only. Scans the template docs for env-var or appsettings secret guidance (spec 072); projects receive the fixed docs through sync
+test-run-mutation-gate.sh|template-only. Tests run-mutation-gate.sh, the bash mutation runner (spec 085), which ships to no project'
 
 die() { echo "core-gates.sh: $*" >&2; exit 2; }
 
@@ -55,7 +59,10 @@ esac
 
 # Validate the table before answering from it. A malformed line would otherwise drop silently out of
 # the exclusions, and the runner would run a library or hang on a hook.
-TABLE_NAMES=$(printf '%s\n' "$NON_GATES" | awk -v shape="$GATE_SHAPE" '
+# The shape reaches awk through ENVIRON, not -v: awk escape-processes a -v value, and gawk warns that
+# `\.` is a plain `.` on stderr, which a reader of `2>&1` took for a test name (F203, spec 106).
+TABLE_NAMES=$(printf '%s\n' "$NON_GATES" | GATE_SHAPE="$GATE_SHAPE" awk '
+  BEGIN { shape = ENVIRON["GATE_SHAPE"] }
   /^[[:space:]]*$/ { next }
   {
     i = index($0, "|")

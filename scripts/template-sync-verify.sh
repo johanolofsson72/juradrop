@@ -7,10 +7,13 @@
 # real regression suite is tens of seconds even warm. So it writes what it did not check
 # to .git/template-sync-unverified, and this is the thing that checks it.
 #
-# This is the ONLY place the project's declared command is ever executed, and it runs
-# only when a human types it. The sync and both SessionStart hooks read the marker and
-# never run anything — the declaration is a command string in a repository file, and
-# unattended machinery has no business executing one.
+# This is the ONLY place the project's declared verify command is ever executed, and it
+# runs only when a human types it. The sync and both SessionStart hooks read the marker
+# and never run anything — the declaration is a command string in a repository file, and
+# unattended machinery has no business executing one it was not told to trust. The one
+# unattended runner of a declared string, the nightly `project-maintenance.sh
+# --unattended`, runs .claude/.suite-command and scripts/run-mutation-gate.sh only when
+# their SHA-256 matches what a human recorded with `--trust` (spec 082, F062).
 #
 #   scripts/template-sync-verify.sh
 #
@@ -51,9 +54,10 @@ esac
 
 DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 PROJECT_ROOT=""
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
-  if [ -d "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
+  if [ -e "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 if [ -z "$PROJECT_ROOT" ]; then
   printf 'template-sync-verify: not inside a git repository.\n'
@@ -120,7 +124,7 @@ if [ -z "$COMMAND" ]; then
   printf 'Outstanding: %s (template %s, %s)\n\n' \
     "${COMMIT:-unknown}" "${TEMPLATE:-unknown}" "${SYNCED:-unknown}"
   if [ -f "$DETECT" ]; then
-    CANDIDATES=$(bash "$DETECT" "$PROJECT_ROOT" --candidates 2>/dev/null | head -5)
+    CANDIDATES=$(bash "$DETECT" "$PROJECT_ROOT" --candidates 2>/dev/null | sed -n 1,5p)
     if [ -n "$CANDIDATES" ]; then
       printf 'What is here, none of it unambiguous enough to pick for you:\n\n'
       printf '%s\n' "$CANDIDATES" | sed 's/^/    /'

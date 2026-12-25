@@ -29,9 +29,10 @@ set -u
 # ------------------------------------------------------------- project root
 DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 ROOT=""
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
-  if [ -d "$DIR/.git" ]; then ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
+  if [ -e "$DIR/.git" ]; then ROOT="$DIR"; break; fi
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 [ -n "$ROOT" ] || exit 0
 [ -d "$ROOT/.claude" ] || exit 0
@@ -47,7 +48,7 @@ EVIDENCE=$(printf '%s' "$DET" | sed -n '2p')
 [ -n "$EXPECTED" ] || exit 0            # nothing recognizable — say nothing
 
 MARKER_FILE="$ROOT/.claude/.sync-stack"
-ACTUAL=$(sed -n 's/^testing=//p' "$MARKER_FILE" 2>/dev/null | head -1 | tr -d '[:space:]')
+ACTUAL=$(sed -n 's/^testing=//p' "$MARKER_FILE" 2>/dev/null | sed -n 1p | tr -d '[:space:]')
 
 [ "$ACTUAL" = "$EXPECTED" ] && exit 0          # consistent → silent (the usual case)
 
@@ -79,7 +80,7 @@ fi
 
 if command -v jq >/dev/null 2>&1; then
   # SPEC 046 — orientation is addressed to Claude, not to the developer.
-. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
+. "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
 notice_model SessionStart "$MSG"
 else
   printf '%s\n' "$MSG" >&2

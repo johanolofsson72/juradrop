@@ -13,8 +13,10 @@ rules a job in or out: agentcrm's integration suite reached 11.5 GB on 2026-09-0
 
 Usage:
   python3 scripts/maintenance_ledger.py run JOB -- CMD [ARGS...]   # run CMD, record one line, exit with its rc
+  python3 scripts/maintenance_ledger.py run JOB --skip-rc N -- CMD  # same, but exit N means "never started": no line
   python3 scripts/maintenance_ledger.py record JOB SECONDS RC               # a span timed by the caller (the whole pass)
   python3 scripts/maintenance_ledger.py report [--all] [--ledger PATH]
+  python3 scripts/maintenance_ledger.py estimate JOB [JOB...]       # "JOB<TAB>median s<TAB>runs" here, or "JOB<TAB>unknown<TAB>0"
 
 `run` is transparent: the child inherits stdout/stderr and its exit code is ours. A ledger that
 cannot be written warns on stderr and changes nothing else -- a measurement must never turn a green
@@ -28,6 +30,8 @@ peak_rss_mb is the larger of (a) the process tree's summed RSS, sampled once a s
 """
 import datetime
 import os
+import re
+import stat
 import statistics
 import subprocess
 import sys
@@ -43,6 +47,9 @@ LEDGER_REL = os.path.join(".claude", "state", "maintenance-runs.tsv")
 FIELDS = ["ts", "place", "job", "seconds", "rc", "peak_rss_mb", "cores", "load1", "done"]
 CLOUD_RAM_FIT_MB = 12 * 1024  # 16 GB VM minus 4 GB for the OS and the agent itself
 SPECS_NEEDED = 5
+# The jobs 075 places (local or cloud). A span of ticked specs with none of them in it measured the
+# cheap jobs only, and readiness is a claim about the heavy ones (F058).
+HEAVY_JOBS = ("mutation", "suite")
 
 
 def repo_root():
@@ -112,8 +119,17 @@ def tree_rss_kb(root_pid):
 
 
 def cmd_run(argv):
+    # --skip-rc N: the child's own "never started" code (register-similarity.sh exits 2 when Ollama is
+    # off). Such a run is not a measurement: a 0.0 s line would read as a job that is free (F074).
+    skip_rc = None
+    if len(argv) >= 3 and argv[1] == "--skip-rc":
+        skip_rc = num(argv[2])
+        if skip_rc is None:
+            argv = []  # a non-numeric code is a usage error, not "skip nothing"
+        else:
+            argv = [argv[0]] + argv[3:]
     if len(argv) < 3 or argv[1] != "--":
-        print("maintenance_ledger.py: usage: run JOB -- CMD [ARGS...]", file=sys.stderr)
+        print("maintenance_ledger.py: usage: run JOB [--skip-rc N] -- CMD [ARGS...]", file=sys.stderr)
         return 2
     job, cmd = argv[0], argv[2:]
     root = repo_root()
@@ -147,6 +163,8 @@ def cmd_run(argv):
     sampler.join(timeout=5)
     candidates = [m for m in (largest_child_mb(), peak_kb[0] / 1024 if peak_kb[0] else None) if m is not None]
     rss = str(int(round(max(candidates)))) if candidates else ""
+    if skip_rc is not None and rc == int(skip_rc):
+        return rc
     append(root, job, time.monotonic() - start, rc, rss, load1)
     return rc
 
@@ -159,15 +177,49 @@ def append(root, job, seconds, rc, rss, load1):
     ]
     path = os.path.join(root, LEDGER_REL)
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        # Spec 082 (F065): the ledger path is repository content, so a committed symlink at
+        # .claude/state or at the file itself would turn this append into a write anywhere the
+        # developer can write. The directory must resolve inside the repository, and the file is
+        # opened without following a final symlink. The check runs BEFORE makedirs as well as after
+        # (review finding 13): makedirs through a symlinked .claude/state would otherwise create
+        # directories outside the repository before the check refused the write.
+        ledger_dir = os.path.dirname(path)
+        existing = ledger_dir
+        while not os.path.lexists(existing) and os.path.dirname(existing) != existing:
+            existing = os.path.dirname(existing)
+        inside_repo(root, existing)
+        os.makedirs(ledger_dir, exist_ok=True)
+        inside_repo(root, ledger_dir)
         # One write of one short line in append mode: two passes at once never interleave.
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o644)
         try:
             os.write(fd, ("\t".join(row) + "\n").encode())
         finally:
             os.close(fd)
     except OSError as e:
         print("maintenance_ledger.py: not recorded (%s) — the job's result is unaffected" % e, file=sys.stderr)
+
+
+def inside_repo(root, path):
+    """Raise OSError unless `path` resolves inside `root`. commonpath raises ValueError across
+    Windows drives, which would crash after the child finished and lose its exit code."""
+    real_root, real = os.path.realpath(root), os.path.realpath(path)
+    try:
+        ok = os.path.commonpath([real_root, real]) == real_root
+    except ValueError:
+        ok = False
+    if not ok:
+        raise OSError("ledger directory resolves outside the repository: %s" % real)
+
+
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+
+
+def clean(text):
+    """A field from a ledger or a directory name, fit to print (spec 082, review finding 13).
+    `report --all` reads sibling repositories' ledgers, so their fields are not ours: a terminal
+    escape in a job name would otherwise reach the terminal, or the model reading the output."""
+    return _CONTROL.sub("?", str(text))
 
 
 def cmd_record(argv):
@@ -180,34 +232,58 @@ def cmd_record(argv):
     return 0
 
 
+LEDGER_READ_LIMIT = 16 * 1024 * 1024   # bytes of one ledger read by report; years of nightly lines fit
+
+
 def read_ledger(path):
+    # Spec 082 (review finding 13): `report --all` reads other repositories' ledgers, so the path may
+    # be a symlink to /dev/zero or a FIFO. Regular files only, never through a final symlink, never
+    # blocking on open, and at most LEDGER_READ_LIMIT bytes.
     rows = []
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) == len(FIELDS):
-                    rows.append(dict(zip(FIELDS, parts)))
+        fd = os.open(path, flags)
     except OSError:
-        pass
+        return rows
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return rows
+        data = os.read(fd, LEDGER_READ_LIMIT)
+    except OSError:
+        return rows
+    finally:
+        os.close(fd)
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        parts = line.split("\t")
+        if len(parts) == len(FIELDS):
+            rows.append(dict(zip(FIELDS, (clean(x) for x in parts))))
     return rows
 
 
 def num(s):
+    # `nan` and `inf` parse as floats and then crash int() and max(); report --all reads other
+    # repositories' ledgers, so one such row must not take the whole report down (085 review).
     try:
-        return float(s)
+        v = float(s)
     except ValueError:
         return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
 def report_one(label, root, rows):
-    print("== %s" % label)
+    print("== %s" % clean(label))
     if not rows:
         print("   no runs recorded — nothing measured yet, which is not the same as nothing heavy")
         return
     done = [int(n) for n in (num(r["done"]) for r in rows) if n is not None]
     span = (max(done) - min(done)) if done else 0
-    ready = "ready for 075" if span >= SPECS_NEEDED else "keep measuring"
+    unmeasured = [j for j in HEAVY_JOBS if not any(r["job"] == j for r in rows)]
+    if span < SPECS_NEEDED:
+        ready = "keep measuring"
+    elif unmeasured:
+        ready = "keep measuring — no run of: %s" % ", ".join(unmeasured)
+    else:
+        ready = "ready for 075"
     print("   spans %d of %d ticked specs needed (%s), %d runs, %s .. %s"
           % (span, SPECS_NEEDED, ready, len(rows), rows[0]["ts"][:10], rows[-1]["ts"][:10]))
     print("   (max RSS = whole process tree, sampled once a second; Docker containers are not counted)")
@@ -230,10 +306,14 @@ def report_one(label, root, rows):
         print("   %-12s %-14s %5d %9.1f %9.1f %10s %6d  %s"
               % (job, plc, len(rs), statistics.median(secs) if secs else 0.0, max(secs) if secs else 0.0,
                  "%d" % max_rss if max_rss is not None else "-", fails, fit))
-    conv = os.path.join(root, "scripts", "register-convergence.sh")
+    # Spec 082 (F065): THIS repository's own script, pointed at the other repo with --dir. Running
+    # root/scripts/register-convergence.sh meant `report --all` executed whatever any sibling
+    # directory shipped under that name -- a planted clone got code execution.
+    conv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "register-convergence.sh")
     if os.path.isfile(conv):
-        out = subprocess.run(["bash", conv, "--quiet"], cwd=root, capture_output=True, text=True).stdout.strip()
-        print("   carving: %s" % (out.splitlines()[0] if out else "register-convergence.sh printed nothing"))
+        out = subprocess.run(["bash", conv, "--dir", root, "--quiet"], cwd=os.path.dirname(conv),
+                             capture_output=True, text=True).stdout.strip()
+        print("   carving: %s" % (clean(out.splitlines()[0]) if out else "register-convergence.sh printed nothing"))
 
 
 def cmd_report(argv):
@@ -261,6 +341,25 @@ def cmd_report(argv):
     return 0
 
 
+def cmd_estimate(argv):
+    """Spec 093 (F110): how long a job takes on THIS machine, for the due banner and the nightly installer.
+    The median over every run at this place, red ones included: a red suite took that long too, and the
+    question is wall time. Cloud runs are not this machine's cost. Never fails a caller: exit 0 always."""
+    if not argv:
+        print("maintenance_ledger.py: estimate needs at least one job", file=sys.stderr)
+        return 2
+    here = place()
+    rows = read_ledger(os.path.join(repo_root(), LEDGER_REL))
+    for job in argv:
+        secs = [s for s in (num(r["seconds"]) for r in rows if r["job"] == job and r["place"] == here)
+                if s is not None and s >= 0]
+        if secs:
+            print("%s\t%d\t%d" % (clean(job), round(statistics.median(secs)), len(secs)))
+        else:
+            print("%s\tunknown\t0" % clean(job))
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
@@ -271,7 +370,9 @@ def main(argv):
         return cmd_record(argv[1:])
     if argv[0] == "report":
         return cmd_report(argv[1:])
-    print("maintenance_ledger.py: unknown command '%s' (run | record | report)" % argv[0], file=sys.stderr)
+    if argv[0] == "estimate":
+        return cmd_estimate(argv[1:])
+    print("maintenance_ledger.py: unknown command '%s' (run | record | report | estimate)" % argv[0], file=sys.stderr)
     return 2
 
 

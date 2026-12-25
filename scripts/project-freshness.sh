@@ -91,9 +91,9 @@ TRUFFLEHOG_BIN="${FRESHNESS_TRUFFLEHOG:-trufflehog}"
 # the caller — the secret-scan block falls back to a skip + install hint on failure.
 ensure_trufflehog() {
   command -v "$TRUFFLEHOG_BIN" >/dev/null 2>&1 && return 0
-  [ "$NO_INSTALL" -eq 1 ] && return 1
+  [ "$NO_INSTALL" -eq 1 ] && return 1  # mutant-equivalent[return 1]: ensure_trufflehog's one caller ignores its status and re-asks command -v; the test and && sites are armed (K30, spec 109)
   # A seam-named binary that is missing stays missing: never install over a test stub.
-  [ -n "${FRESHNESS_TRUFFLEHOG:-}" ] && return 1
+  [ -n "${FRESHNESS_TRUFFLEHOG:-}" ] && return 1  # mutant-equivalent[return 1]: ensure_trufflehog's one caller ignores its status and re-asks command -v; the test and && sites are armed (K30, spec 109)
   echo "[INSTALL] trufflehog not found — attempting install (local only; never a CI/scheduled Action)…"
 
   if command -v brew >/dev/null 2>&1; then
@@ -165,16 +165,31 @@ if [ "$DO_SECRETS" -eq 1 ]; then
     # commits: "failed to read index file"), and any code we do not recognise is the same
     # third state: not clean, not a finding (spec 038).
     TH_ERR=$(mktemp 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}/freshness-th.$$")
+    TH_OUT=$(mktemp 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}/freshness-th-out.$$")
+    # --json, never the plain printer: plain prints "Raw result: <the credential>", and this
+    # output lands in maintenance reports, the nightly log and the model's transcript (H2).
     if [ -d .git ]; then
       # git history scan: naturally skips gitignored node_modules/build output.
       TH_WHERE="git history"
-      "$TRUFFLEHOG_BIN" git "file://$ROOT" --only-verified --no-update --fail --fail-on-scan-errors 2>"$TH_ERR"
+      "$TRUFFLEHOG_BIN" git "file://$ROOT" --only-verified --no-update --fail --fail-on-scan-errors --json >"$TH_OUT" 2>"$TH_ERR"
     else
       TH_WHERE="working tree"
-      "$TRUFFLEHOG_BIN" filesystem "$ROOT" --only-verified --no-update --fail --fail-on-scan-errors 2>"$TH_ERR"
+      "$TRUFFLEHOG_BIN" filesystem "$ROOT" --only-verified --no-update --fail --fail-on-scan-errors --json >"$TH_OUT" 2>"$TH_ERR"
     fi
     TH_RC=$?
     cat "$TH_ERR" >&2
+    # Detector and location only. Raw, RawV2, Redacted and ExtraData never leave the file.
+    if [ -s "$TH_OUT" ]; then
+      if command -v jq >/dev/null 2>&1; then
+        jq -Rr 'fromjson? // empty
+          | (first(.SourceMetadata.Data | .. | objects | select(has("file"))) // {}) as $at
+          | "  [VERIFIED] \(.DetectorName // "unknown detector") — \($at.file // "?"):\($at.line // "?")\(if $at.commit then " @ " + ($at.commit | tostring | .[0:12]) else "" end)"' \
+          "$TH_OUT" 2>/dev/null
+      else
+        echo "  [VERIFIED] $(grep -c . "$TH_OUT" | tr -d ' ') result(s) — detector and location withheld without jq; the raw output is never printed."
+      fi
+    fi
+    rm -f "$TH_OUT"
     case "$TH_RC" in
       0)
         # Verified means provider-checkable: an API token a provider will answer for. A key
@@ -192,7 +207,7 @@ if [ "$DO_SECRETS" -eq 1 ]; then
       *)
         # trufflehog logs `<time>\terror\ttrufflehog\t<msg>\t{"error": "<why>"}`; the why is
         # the reason. Anything else (an old version's "unknown flag") is shown as it came.
-        TH_REASON=$(grep -i 'error' "$TH_ERR" | head -1)
+        TH_REASON=$(grep -i 'error' "$TH_ERR" | sed -n 1p)
         [ -n "$TH_REASON" ] || TH_REASON=$(grep -v '^[[:space:]]*$' "$TH_ERR" | tail -1)
         TH_WHY=$(printf '%s' "$TH_REASON" | sed -n 's/.*"errors*": *\[*"\([^"]*\)".*/\1/p')
         [ -n "$TH_WHY" ] && TH_REASON=$TH_WHY
@@ -382,9 +397,14 @@ rem <= 0 {
 
 # .secret-shapes-allow → "$KS_TMP/allow" as "<glob>\t<reason>". A line with no reason is
 # ignored and named: an exemption that does not say why is not one.
+# Two exact paths are built in first (spec 102): this scanner and its self-test ship to every project
+# with key-shaped fixtures, and .secret-shapes-allow is project-owned, so it cannot carry them.
 load_key_allow() {
-  : > "$KS_TMP/allow"
-  [ -f "$ROOT/.secret-shapes-allow" ] || return 0
+  printf '%s\t%s\n' \
+    scripts/project-freshness.sh "built in: the scanner's own shape patterns name the key headers it finds" \
+    scripts/test-project-freshness.sh "built in: printf fixtures build throwaway keys at runtime; the template ships this file" \
+    > "$KS_TMP/allow"
+  [ -f "$ROOT/.secret-shapes-allow" ] || return 0  # mutant-equivalent[return 0]: load_key_allow's status is read nowhere: its one call (section 2) is a bare statement and there is no set -e (spec 109)
   ka_n=0
   while IFS= read -r ka_line || [ -n "$ka_line" ]; do
     ka_n=$((ka_n + 1))
@@ -911,10 +931,10 @@ if [ "$DO_DEPS" -eq 1 ]; then
     lf_dir=$1; shift
     while :; do
       for lf_name in "$@"; do
-        [ -f "$lf_dir/$lf_name" ] && { lf_path="$lf_dir/$lf_name"; printf '%s' "${lf_path#"$ROOT"/}"; return 0; }
+        [ -f "$lf_dir/$lf_name" ] && { lf_path="$lf_dir/$lf_name"; printf '%s' "${lf_path#"$ROOT"/}"; return 0; }  # mutant-equivalent[return 0]: every lock_for call is lock=$(lock_for ...): only stdout is read (spec 109)
       done
-      [ "$lf_dir" = "$ROOT" ] && return 1
-      case "$lf_dir" in "$ROOT"/*) lf_dir=$(dirname "$lf_dir") ;; *) return 1 ;; esac
+      [ "$lf_dir" = "$ROOT" ] && return 1  # mutant-equivalent[return 1]: status unread, as on the return 0 above; stdout is empty either way (spec 109)
+      case "$lf_dir" in "$ROOT"/*) lf_dir=$(dirname "$lf_dir") ;; *) return 1 ;; esac  # mutant-equivalent[return 1]: status unread, as above (spec 109)
     done
   }
   COV_TOTAL=0; COV_OK=0; COV_UNCHECKED=""

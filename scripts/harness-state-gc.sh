@@ -57,9 +57,10 @@ done
 ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 DIR="$ROOT"
 PROJECT_ROOT=""
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
-  if [ -d "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
+  if [ -e "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 [ -n "$PROJECT_ROOT" ] || exit 0
 
@@ -116,13 +117,13 @@ fi
 REMOVED_MARKERS=0
 MARKER_DIR="$PROJECT_ROOT/.claude/state/bash-write"
 if [ -d "$MARKER_DIR" ]; then
-  while IFS= read -r f; do
+  # NUL-separated: a marker named "x<newline>.git" would otherwise split into a second line,
+  # a relative path resolved against the hook's cwd, and _act would rm -rf it (H2).
+  while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
     _act "$f"
     REMOVED_MARKERS=$((REMOVED_MARKERS + 1))
-  done <<EOF
-$(find "$MARKER_DIR" -maxdepth 1 -type f -mmin +1440 2>/dev/null)
-EOF
+  done < <(find "$MARKER_DIR" -maxdepth 1 -type f -mmin +1440 -print0 2>/dev/null)
 fi
 
 # ------------------------------------------------------------ 2. TLC scratch
@@ -181,6 +182,16 @@ NOTICE_BASE="${TMPDIR:-/tmp}"
 NOTICE_BASE="${NOTICE_BASE%/}/claude-hook-notices"
 if [ -d "$NOTICE_BASE" ] && [ "$MODE" = "clean" ]; then
   find "$NOTICE_BASE" -maxdepth 1 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null
+fi
+# Spec 098 R6: guard_announce keeps its stamps in the git dir, one directory per session. Spec 105 R3
+# (F188): the base is the one guard_announce writes to (guard-lib.sh _guard_notice_base, which follows
+# a .git file), not a fixed <root>/.git path; a symlinked base, or one not named claude-hook-notices, is
+# never swept (threat model #11).
+GIT_NOTICES=$(CLAUDE_PROJECT_DIR="$ROOT" bash -c '. "$1" && _guard_notice_base' _ "$(dirname -- "$0")/guard-lib.sh" 2>/dev/null) || GIT_NOTICES=""
+case "$GIT_NOTICES" in */claude-hook-notices) ;; *) GIT_NOTICES="" ;; esac
+[ -n "$GIT_NOTICES" ] && [ -L "$GIT_NOTICES" ] && GIT_NOTICES=""   # mutant-equivalent: find never follows a link given as its start (-P), so a linked base is listed, not entered; kept so the intent does not rest on a find default
+if [ -n "$GIT_NOTICES" ] && [ -d "$GIT_NOTICES" ] && [ "$MODE" = "clean" ]; then
+  find "$GIT_NOTICES" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null
 fi
 
 if [ "$REMOVED_MARKERS" -gt 0 ]; then

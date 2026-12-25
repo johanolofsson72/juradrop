@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Harness for the two Bash enforcement layers (row H7b).
 #
 # WHY THIS EXISTS
@@ -206,10 +207,31 @@ if want forms; then
   esac
 fi
 
+# --------------------------------------------------------------- FD FORMS (H3)
+# The redirect regex refused anything after a digit or `&`, to keep `2>&1` from reading as a write to a
+# file called "1". That also dropped every fd-prefixed write: `1>`, `&>`, `>&`, `>|`, `exec 3>`, `<>`.
+# Each one wrote the file with the pre-layer silent; only the post-layer saw it, after the fact (H3).
+if want fdforms; then
+  echo "FIXTURE fdforms — redirect spellings with an fd, a clobber bar or a read-write open"
+  ROOT=$(make_fixture fdforms)
+  expect_deny "explicit fd 1>"      "$(run_pre "$ROOT" "echo x 1> src/App.cs")"     "App.cs"
+  expect_deny "both streams &>"     "$(run_pre "$ROOT" "echo x &> src/App.cs")"     "App.cs"
+  expect_deny "both streams &>>"    "$(run_pre "$ROOT" "echo x &>> src/App.cs")"    "App.cs"
+  expect_deny "both streams >&"     "$(run_pre "$ROOT" "echo x >& src/App.cs")"     "App.cs"
+  expect_deny "noclobber bypass >|" "$(run_pre "$ROOT" "echo x >| src/App.cs")"     "App.cs"
+  expect_deny "exec 3>"             "$(run_pre "$ROOT" "exec 3> src/App.cs")"       "App.cs"
+  expect_deny "read-write 3<>"      "$(run_pre "$ROOT" "exec 3<> src/App.cs")"      "App.cs"
+  expect_allow "fd dup >&2"         "$(run_pre "$ROOT" "echo e >&2")"
+  expect_allow "fd close 3>&-"      "$(run_pre "$ROOT" "exec 3>&-")"
+  expect_allow "fd dup 2>&1"        "$(run_pre "$ROOT" "make 2>&1 | tail -3")"
+fi
+
 # --------------------------------------------------------------- QUIET (SC-1439)
 if want quiet; then
   echo "FIXTURE quiet — a read-only command, an allowlisted path, a non-source extension: no output"
-  ROOT=$(make_fixture quiet)
+  # A register makes the fixture a synced project, so it carries its sync script: without one the CORE
+  # guards deny every scripts/ and specs/ write (spec 098 R3, developer O2).
+  ROOT=$(make_core_fixture quiet) || ROOT=$(make_fixture quiet)
   expect_allow "read-only grep"        "$(run_pre "$ROOT" "grep -rn TODO src/")"
   expect_allow "read-only build"       "$(run_pre "$ROOT" "dotnet build 2>&1 | tail -5")"
   expect_allow "write under scripts/"  "$(run_pre "$ROOT" "echo x > scripts/thing.sh")"
@@ -443,7 +465,7 @@ if want falsify; then
   else
     MUT="$WORK/mutant"
     mkdir -p "$MUT"
-    for f in bash_write_targets.py core-machinery-guard-hook.sh spec-register-guard-hook.sh \
+    for f in bash_write_targets.py guard-lib.sh hook-notice.sh core-machinery-guard-hook.sh spec-register-guard-hook.sh \
              pipeline-state-guard-hook.sh spec-interview-guard-hook.sh; do
       cp "$SCRIPT_DIR/$f" "$MUT/$f" 2>/dev/null || true
     done
@@ -521,6 +543,94 @@ PY")" "src/App.cs"
   # depends on it would be pinning luck.
   expect_allow "declared bound: a path assembled at runtime is still not seen" \
     "$(run_pre "$ROOT" "python3 -c \"open('src/App' + '.cs','a')\"")"
+fi
+
+# --------------------------------------------------------------- OPAQUE CAP (H3)
+# The cap note promises "nothing is reported as cleared that was never checked", and the hook built
+# that sentence into $OVER and never printed it: past 8 groups the rest were allowed in silence.
+if want opaquecap; then
+  echo "FIXTURE opaquecap — past the opaque-pass cap, the unchecked remainder is said out loud"
+  ROOT=$(make_fixture opaquecap)
+  PROG="python3 - <<'PY'"
+  for i in 1 2 3 4 5 6 7 8 9; do PROG="$PROG
+open('/tmp/d$i/x.e$i')"; done
+  PROG="$PROG
+open('src/App.cs','a')
+PY"
+  RAW=$(run_pre_raw "$ROOT" "$PROG")
+  case "$RAW" in
+    *UNCHECKED*) ok "a capped opaque pass names what it did not check" ;;
+    *)           bad "a capped opaque pass allowed the remainder silently" ;;
+  esac
+  # [100] bash-write-guard-hook.sh:530 — the PATH cap on its own: 40 paths in one group, so only the
+  # path count is over. A count that is never taken (OPATHS left at 0) checks all 40 and says nothing.
+  ROOT=$(make_fixture opaquepathcap)
+  PROG="python3 - <<'PY'"
+  i=1; while [ "$i" -le 40 ]; do PROG="$PROG
+open('/tmp/opc/f$i.txt')"; i=$((i + 1)); done
+  PROG="$PROG
+PY"
+  RAW=$(run_pre_raw "$ROOT" "$PROG")
+  case "$RAW" in
+    *"40 candidate paths found"*) ok "[100] bash-write-guard-hook.sh:530 — the path cap alone is counted and named" ;;
+    *) bad "[100] bash-write-guard-hook.sh:530 — 40 opaque paths in one group, the path cap went unsaid: $(printf '%s' "$RAW" | cut -c1-90)" ;;
+  esac
+fi
+
+# ------------------------------------------- CPBYTES (spec 083 R7, [100] bash-write-guard-hook.sh:451)
+# A cp of a regular file carries its bytes to core-machinery, which passes a copy byte-identical to the
+# template clone's file. Without the bytes (src not looked up, or the file test inverted) that guard can
+# only deny, so the identical copy is the case that proves the bytes were sent.
+if want cpbytes; then
+  echo "FIXTURE cpbytes — a cp of the template's own bytes onto a CORE file is passed, a different one is not"
+  if ! ROOT=$(make_core_fixture cpbytes); then
+    bad "harness could not stage the sync script into the fixture"
+  else
+    TPL="$WORK/cpbytes-tpl"
+    mkdir -p "$TPL/scripts" "$TPL/.claude/rules"
+    : > "$TPL/scripts/sync-prompt.md"
+    printf 'print("template bytes")\n' > "$TPL/scripts/spec_active.py"
+    printf 'print("template bytes")\n' > "$ROOT/same.py"
+    printf 'print("local change")\n'   > "$ROOT/other.py"
+    expect_allow "[100] bash-write-guard-hook.sh:451 — cp of the template's bytes onto a CORE file" \
+      "$(CLAUDE_TEMPLATE_DIR="$TPL" run_pre "$ROOT" "cp same.py scripts/spec_active.py")"
+    expect_deny "[100] bash-write-guard-hook.sh:451 — control: cp of other bytes onto the same file" \
+      "$(CLAUDE_TEMPLATE_DIR="$TPL" run_pre "$ROOT" "cp other.py scripts/spec_active.py")" "core-machinery-guard-hook.sh"
+  fi
+fi
+
+# --------------------------------------------------------------- NOJQ (H4)
+# Without jq the pre-layer reads its fields through guard_field's python3 branch. No fixture ran it, so
+# at H4 a mutant that made that branch allow every readable payload survived (L120, 3 of 3). Git Bash
+# and minimal Linux images ship without jq: this is a path real machines take.
+if want nojq; then
+  echo "FIXTURE nojq — with jq off PATH, the python3 field reader denies what the jq reader denies"
+  ROOT=$(make_fixture nojq)
+  NOJQ="$WORK/nojq-bin"; mkdir -p "$NOJQ"
+  IFS=: read -r -a _dirs <<< "$PATH"
+  for _d in "${_dirs[@]}"; do
+    for _f in "$_d"/*; do
+      _n=${_f##*/}
+      [ "$_n" = jq ] || [ -e "$NOJQ/$_n" ] || { [ -x "$_f" ] && ln -s "$_f" "$NOJQ/$_n"; }
+    done
+  done 2>/dev/null
+  run_pre_nojq() {
+    local out rc
+    out=$(jq -n --arg c "$2" --arg w "$1" '{tool_input:{command:$c}, cwd:$w}' \
+          | CLAUDE_PROJECT_DIR="$1" PATH="$NOJQ" bash "$PRE" 2>/dev/null); rc=$?
+    [ "$rc" -eq 0 ] || { printf 'EXIT %s' "$rc"; return; }
+    [ -z "$out" ] && { printf 'ALLOW'; return; }
+    # The CLI's rule (spec 029): h.get("hookEventName") must be PreToolUse, else the decision is dropped (ALLOW).
+    printf '%s' "$out" | python3 -c 'import json,sys; h=json.load(sys.stdin).get("hookSpecificOutput",{}); ok=h.get("hookEventName")=="PreToolUse"; print(((h.get("permissionDecision") if ok else None) or "ALLOW").upper()+" "+" ".join(h.get("permissionDecisionReason","").split()))'
+  }
+  if PATH="$NOJQ" command -v jq >/dev/null 2>&1; then bad "nojq: jq is still reachable on the stripped PATH"; fi
+  expect_deny  "no jq: sed -i on a gated source file"   "$(run_pre_nojq "$ROOT" "sed -i '' 's/a/b/' src/App.cs")" "App.cs"
+  expect_deny  "no jq: a redirect into a gated file"     "$(run_pre_nojq "$ROOT" "echo x > src/App.cs")"           "App.cs"
+  expect_allow "no jq: a read stays allowed"             "$(run_pre_nojq "$ROOT" "cat src/App.cs")"
+  # An unreadable payload fails open and says so, on exit 0: the CLI reads a hook's JSON only on exit 0.
+  RAW=$(printf 'not json' | CLAUDE_PROJECT_DIR="$ROOT" PATH="$NOJQ" bash "$PRE" 2>/dev/null); RC=$?
+  if [ "$RC" -eq 0 ] && printf '%s' "$RAW" | grep -q 'additionalContext'; then ok "no jq: an unreadable payload allows on exit 0 and announces it"
+  else bad "no jq: unreadable payload gave exit $RC, output '$(printf '%s' "$RAW" | cut -c1-80)'"; fi
 fi
 
 # --------------------------------------------------------------- CWD (row 058)
@@ -875,6 +985,38 @@ if want summary; then
     ok "SC-924 ...and the summary is project-neutral"
   else
     bad "SC-924 the summary line is not the expected neutral text"
+  fi
+fi
+
+# --------------------------------------------------------------- 095-R9: the sed script word
+if want sed095; then
+  echo "FIXTURE sed095 — a sed -i script is a target only when it can write elsewhere (spec 095 R9, F145)"
+  ROOT=$(make_fixture sed095)
+  mkdir -p "$ROOT/tmp"; echo "x" > "$ROOT/tmp/f.txt"
+  expect_allow "095-R9 F145: a script that mentions .git/config, on a scratch file" \
+    "$(run_pre "$ROOT" "sed -i '' 's#\\.git/config#x#' tmp/f.txt")"
+  expect_allow "095-R9 the same with GNU -i and -e" \
+    "$(run_pre "$ROOT" "sed -i -e 's|.git/config|x|' tmp/f.txt")"
+  expect_deny "095-R9 an s///w flag writing into .git" \
+    "$(run_pre "$ROOT" "sed -i 's/a/b/w .git/config' tmp/f.txt")" ".git"
+  expect_deny "095-R9 a w command writing into .git" \
+    "$(run_pre "$ROOT" "sed -i '1w .git/hooks/pre-commit' tmp/f.txt")" ".git"
+  expect_deny "095-R9 control: the gated file is still a target" \
+    "$(run_pre "$ROOT" "sed -i '' 's#\\.git/config#x#' src/App.cs")" "src/App.cs"
+  expect_deny "095 adversarial #9: a w command writes without -i" \
+    "$(run_pre "$ROOT" "sed -n 'w .git/hooks/pre-commit' tmp/f.txt")" ".git"
+  expect_deny "095 threat model: --in-pl is --in-place" \
+    "$(run_pre "$ROOT" "sed --in-pl 's/a/b/' src/App.cs")" "src/App.cs"
+  MUT="$WORK/mutant-sed"; mkdir -p "$MUT"; cp "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR"/*.py "$MUT"/ 2>/dev/null
+  sed 's/^                pure = {s for s in scripts if sed_script_kind(s)}$/                pure = set()/' \
+    "$SCRIPT_DIR/bash_write_targets.py" > "$MUT/bash_write_targets.py"
+  if cmp -s "$SCRIPT_DIR/bash_write_targets.py" "$MUT/bash_write_targets.py"; then
+    bad "095-R9 sabotage target not found"
+  else
+    OUTM=$(jq -n --arg c "sed -i '' 's#\\.git/config#x#' tmp/f.txt" --arg w "$ROOT" '{tool_input:{command:$c}, cwd:$w}' \
+           | CLAUDE_PROJECT_DIR="$ROOT" bash "$MUT/bash-write-guard-hook.sh" 2>/dev/null)
+    if [ -n "$OUTM" ]; then ok "095-R9 sabotage: without the pure-script rule the scratch edit is denied again"
+    else bad "095-R9 sabotage: the mutant still allows, so the fixture does not test the rule"; fi
   fi
 fi
 

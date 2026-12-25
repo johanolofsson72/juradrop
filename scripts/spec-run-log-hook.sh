@@ -52,7 +52,7 @@ set -u
 # nothing and the note was dropped in silence. Same split resolve-active-spec.sh
 # already makes against spec_active.py, and the two PreToolUse guards against the
 # module they import.
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 RESOLVER="$SCRIPT_DIR/resolve-active-spec.sh"
 
 MAX="${RUNLOG_MAX:-60}"
@@ -194,9 +194,10 @@ if [ "$#" -gt 0 ]; then
   [ -n "$NOTE" ] \
     || _note_stop "--note was given an empty value — note NOT recorded" 2
   ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
+  case "$ROOT" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$ROOT" 2>/dev/null && pwd -P) && ROOT=$_walk_abs || ROOT="$PWD/$ROOT" ;; esac   # spec 084 (F015): relative never reaches /
   while [ "$ROOT" != "/" ] && [ -n "$ROOT" ]; do
-    [ -d "$ROOT/.git" ] && break
-    ROOT=$(dirname "$ROOT")
+    [ -e "$ROOT/.git" ] && break
+    _walk_up=$(dirname "$ROOT"); [ "$_walk_up" = "$ROOT" ] && break; ROOT=$_walk_up
   done
   REG="$ROOT/specs/INDEX.md"
 
@@ -307,9 +308,10 @@ SPEC_DIR=$(spec_dir_of "$FILE")
 # the rest of the spec pointing at the previous one — the defect register row
 # 007m was opened for. Idempotent: writes only when it disagrees.
 _RL_ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
+case "$_RL_ROOT" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$_RL_ROOT" 2>/dev/null && pwd -P) && _RL_ROOT=$_walk_abs || _RL_ROOT="$PWD/$_RL_ROOT" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$_RL_ROOT" != "/" ] && [ -n "$_RL_ROOT" ]; do
-  [ -d "$_RL_ROOT/.git" ] && break
-  _RL_ROOT=$(dirname "$_RL_ROOT")
+  [ -e "$_RL_ROOT/.git" ] && break
+  _walk_up=$(dirname "$_RL_ROOT"); [ "$_walk_up" = "$_RL_ROOT" ] && break; _RL_ROOT=$_walk_up
 done
 # Spec 007q — the refresh that used to sit here has moved out.
 #

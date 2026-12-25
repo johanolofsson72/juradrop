@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Tests for scripts/lane-orientation-hook.sh and scripts/lane_status.py.
 #
 # Two cases carry more weight than the rest.
@@ -160,6 +161,67 @@ fixture "$(for i in 01 02 03 04 05 06; do printf -- '- [ ] 1%s — r%s — full 
 - [ ] 200 — mine — full track — @alex"
 OUT=$(run sam)
 check "8e exactly six: no brief tail" "$OUT" "more)" absent
+
+# 9. The SessionStart banner says what the Next row's needs clause holds (spec 086, F025).
+#    075 was offered with "needs 074 + five ordinary specs ticked under its ledger" at 0 of 5.
+ORIENT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/spec-register-orientation-hook.sh"
+orient() { (cd "$ROOT" && CLAUDE_PROJECT_DIR="$ROOT" bash "$ORIENT") 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // .systemMessage // ""'; }
+fixture '- [x] 073 — a — spec-only — x
+- [ ] 075 — place — light track — needs 074 + five ordinary specs ticked under its ledger. Per job: local.
+- [ ] 074 — measure — spec-only — x'
+OUT=$(orient)
+check "9a Next is still the row the guards resolve" "$OUT" "Next: 075 — place" present
+check "9b an open dependency is a blocked line"     "$OUT" "⚠ blocked: this row needs 074, not ticked" present
+check "9c the prose half is quoted to check"        "$OUT" "needs 074 + five ordinary specs ticked under its ledger — no script checks that" present
+fixture '- [x] 073 — a — spec-only — x
+- [ ] 076 — d — spec-only — needs 073'
+OUT=$(orient)
+check "9d a ticked dependency is not called blocked" "$OUT" "⚠ blocked" absent
+check "9e and has no prose to check"                "$OUT" "no script checks that" absent
+fixture '- [ ] 077 — e — spec-only — the freeze needs teeth: a line'
+OUT=$(orient)
+check "9f 'needs' as a verb in the goal is not a clause" "$OUT" "no script checks that" absent
+fixture '- [x] 073 — a — spec-only — x
+- [ ] 078 — f — spec-only — needs 099, 073'
+OUT=$(orient)
+check "9g an id naming no row is named"             "$OUT" "⚠ needs names no row: 099" present
+check "9h and the ticked one is not called blocked" "$OUT" "blocked" absent
+fixture '- [x] 073 — a — spec-only — x
+- [ ] 079 — g — spec-only — needs 073'
+printf -- '- [x] 072 — old — spec-only — x\n' > "$ROOT/specs/INDEX.completed.md"
+sed -i.bak 's/needs 073/needs 072/' "$ROOT/specs/INDEX.md"
+OUT=$(orient)
+check "9i a row ticked only in the archive counts as ticked" "$OUT" "⚠ blocked" absent
+check "9j and as a row that exists"                 "$OUT" "names no row" absent
+
+# 10. Row 110, F210 — a tag followed by `approved F<nnn>` is still the row's owner, in all three
+#     readers. Anchored to the end of the line, agentcrm row 125 read as unclaimed for both lanes.
+fixture '- [ ] 120 — shared — full track — unowned, higher up
+- [ ] 125 — dashboard — full track — x — @sam approved F612
+- [ ] 126 — other — full track — y — @alex approved F613'
+OUT=$(run alex)
+check "10a lane_status: @sam's row is @sam's"     "$OUT" "@sam: 125" present
+check "10b lane_status: not offered as unclaimed" "$OUT" "unclaimed and runnable: 125" absent
+ORIENT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/spec-register-orientation-hook.sh"
+: > "$ROOT/package.json"
+OOUT=$(cd "$ROOT" && SPEC_OWNER=alex bash "$ORIENT" 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // .systemMessage // ""')
+check "10c orientation: next is my own tagged row" "$OOUT" "Next: 126 — other" present
+SA="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/spec_active.py"
+SOUT=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import spec_active as s
+print([o for *_, o in s._rows(sys.argv[2])])' "$(dirname "$SA")" "$ROOT/specs/INDEX.md" 2>&1)
+check "10d spec_active: owners read past the tag" "$SOUT" "['', 'sam', 'alex']" present
+fixture '- [ ] 130 — mail — full track — tell johan@example.se — @sam'
+OUT=$(run alex)
+check "10e an email address is not a tag"        "$OUT" "@example" absent
+check "10f the real tag after it still is"       "$OUT" "@sam: 130" present
+
+# 11. Row 110, F214 — PHASE-DEBT rows the Cleared column marks ☑ are not open debt, the same
+#     reading project-phase-banner.sh uses (agentcrm: 218 here against the banner's 113).
+fixture '- [ ] 140 — a — full track — x — @alex
+- [ ] 141 — b — full track — y — @sam'
+printf '# Phase debt\n\n## Open\n\n| Row | Deferred | Why | Cleared |\n|---|---|---|---|\n| 009b | a | b | ☐ |\n| 009b | c | d | ☑ 2026-11-01 |\n| 010 | e | f | |\n\n## Standing\n\n| Row | x | y | z |\n|---|---|---|---|\n| 011 | g | h | ☐ |\n' > "$ROOT/specs/PHASE-DEBT.md"
+FULL=$(CLAUDE_PROJECT_DIR="$ROOT" SPEC_OWNER=alex bash "$STATUS" --root "$ROOT" 2>/dev/null)
+check "11a cleared rows are not counted" "$FULL" "Phase debt open: 2 line(s)" present
 
 # 6. No register at all → silent, exit 0.
 ROOT=$(mktemp -d); mkdir -p "$ROOT/.git"

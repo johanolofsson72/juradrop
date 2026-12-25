@@ -24,6 +24,7 @@ DIR="$PWD"
 LANG_MARKER=""
 PROJECT_ROOT=""
 
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
   if [ -z "$LANG_MARKER" ]; then
     for marker in package.json Cargo.toml go.mod pyproject.toml requirements.txt composer.json Gemfile build.gradle build.gradle.kts pom.xml pubspec.yaml; do
@@ -32,11 +33,11 @@ while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
   fi
   if [ -z "$LANG_MARKER" ] && ls "$DIR"/*.csproj >/dev/null 2>&1; then LANG_MARKER="*.csproj"; [ -z "$PROJECT_ROOT" ] && PROJECT_ROOT="$DIR"; fi
   if [ -z "$LANG_MARKER" ] && ls "$DIR"/*.sln >/dev/null 2>&1; then LANG_MARKER="*.sln"; [ -z "$PROJECT_ROOT" ] && PROJECT_ROOT="$DIR"; fi
-  if [ -d "$DIR/.git" ]; then
+  if [ -e "$DIR/.git" ]; then
     [ -z "$PROJECT_ROOT" ] && PROJECT_ROOT="$DIR"
     break
   fi
-  DIR=$(dirname "$DIR")
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 
 # No language marker → template/scratch repo → silent (matches the reactive hook's gate).
@@ -65,6 +66,6 @@ MSG="Scenario map gap: ${PROJECT_ROOT}/specs/SCENARIOS.md does not exist, but th
 
 This is a retroactive gap (the reactive PostToolUse reminder only fires while a spec is being edited, so it was never triggered for already-built specs). To close it: START A SCENARIO INTERVIEW (AskUserQuestion, one feature at a time, recommended answers the user confirms) to capture every use case — happy / edge / adversarial / error / offline — with the user as the completeness check, then write specs/SCENARIOS.md with SC-id rows (Mermaid use-case diagram + per-feature flowcharts + SC-id ledger). Do NOT invent the scenarios silently. See .claude/rules/scenarios.md."
 # SPEC 046 — orientation is addressed to Claude, not to the developer.
-. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
+. "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
 notice_model SessionStart "$MSG"
 exit 0

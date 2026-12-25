@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Test harness for the two new pipeline enforcement hooks:
 #   - scripts/pipeline-trigger-match.sh  (UserPromptSubmit anchor matcher)
 #   - scripts/pipeline-state-guard-hook.sh  (PreToolUse phase guard)
@@ -12,6 +13,7 @@
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/scripts/drive-sync.sh"   # the hook runs the sync, so it is driven like one (spec 084)
 cd "$ROOT"
 # Spec 029: a deny counts only if the CLI would read it (hookEventName present).
 . "$ROOT/scripts/hook-verdict.sh"
@@ -104,21 +106,22 @@ guard_test() {
   local out rc
   out=$(run_guard "$file" 2>&1)
   rc=$?
+  # Spec 092 R2: a guard that exits non-zero is neither an allow nor a deny the CLI would read.
   if [ "$expect" = "allow" ]; then
-    if [ -z "$out" ]; then _record "$name" 0; else _record "$name (expected no output, got: ${out:0:100})" 1; fi
+    if [ -z "$out" ] && [ "$rc" -eq 0 ]; then _record "$name" 0; else _record "$name (expected no output and exit 0, got rc=$rc: ${out:0:100})" 1; fi
     return
   fi
   if [ "$expect" = "deny" ]; then
-    if [ "$(hook_verdict "$out")" = deny ]; then
+    if [ "$(hook_verdict "$out" "$rc")" = deny ]; then
       _record "$name" 0
     else
-      _record "$name (expected deny, got: ${out:0:100})" 1
+      _record "$name (expected deny, got rc=$rc: ${out:0:100})" 1
     fi
     return
   fi
   # deny:<phase> — verify the specific phase appears in Missing phases
   local phase="${expect#deny:}"
-  if [ "$(hook_verdict "$out")" = deny ] && printf '%s' "$out" | jq -e ".hookSpecificOutput.permissionDecisionReason | contains(\"$phase\")" >/dev/null 2>&1; then
+  if [ "$(hook_verdict "$out" "$rc")" = deny ] && printf '%s' "$out" | jq -e ".hookSpecificOutput.permissionDecisionReason | contains(\"$phase\")" >/dev/null 2>&1; then
     _record "$name" 0
   else
     _record "$name (expected deny mentioning '$phase', got: ${out:0:150})" 1
@@ -245,14 +248,15 @@ echo "# tasks" > "$TMP4/specs/003-search/tasks.md"
 
 lane_test() {
   local name="$1" lane="$2" expect="$3"
-  local out
+  local out rc
   out=$(printf '{"tool_input":{"file_path":"%s"}}' "$TMP4/src/app.ts" \
-        | SPEC_OWNER="$lane" bash scripts/pipeline-state-guard-hook.sh 2>&1)
+        | SPEC_OWNER="$lane" bash scripts/pipeline-state-guard-hook.sh 2>&1); rc=$?
   if [ "$expect" = "allow" ]; then
-    if [ -z "$out" ]; then _record "$name" 0; else _record "$name (expected allow, got: ${out:0:100})" 1; fi
+    if [ -z "$out" ] && [ "$rc" -eq 0 ]; then _record "$name" 0; else _record "$name (expected allow, got rc=$rc: ${out:0:100})" 1; fi
     return
   fi
-  if printf '%s' "$out" | jq -e ".hookSpecificOutput.permissionDecisionReason | contains(\"$expect\")" >/dev/null 2>&1; then
+  if [ "$(hook_verdict "$out" "$rc")" = deny ] \
+     && printf '%s' "$out" | jq -e ".hookSpecificOutput.permissionDecisionReason | contains(\"$expect\")" >/dev/null 2>&1; then
     _record "$name" 0
   else
     _record "$name (expected deny naming '$expect', got: ${out:0:150})" 1
@@ -271,14 +275,16 @@ echo
 echo "── spec-interview-guard-hook.sh ──────────────────────"
 echo
 
-# Fresh fixture: marker repo, register with in-progress spec 003, no interview yet.
+# Fresh fixture: marker repo, register with in-progress spec 003, no interview yet. A light row, so
+# these cases test the interview count alone; a full row also owes acceptance cases (spec 080,
+# test-acceptance-cases.sh).
 IVT=$(mktemp -d)
 mkdir -p "$IVT/.git" "$IVT/specs/003-search" "$IVT/src"
 echo '{"name":"iv"}' > "$IVT/package.json"
 cat > "$IVT/specs/INDEX.md" <<'IVREG'
 # Spec register
 ## Specs
-- [/] 003 — search — full track — fuzzy search
+- [/] 003 — search — light track — fuzzy search
 IVREG
 
 # Write N answers of a given marker ("**A:**" human or "**A (auto):**" auto) to interview.md
@@ -303,15 +309,15 @@ iv_guard() {
 
 iv_test() {
   local name="$1" expect="$2" mode="$3"
-  local out
-  out=$(iv_guard "$mode" "$IVT/src/app.ts" 2>&1)
+  local out rc
+  out=$(iv_guard "$mode" "$IVT/src/app.ts" 2>&1); rc=$?
   if [ "$expect" = "allow" ]; then
-    if [ -z "$out" ]; then _record "$name" 0; else _record "$name (expected allow, got: ${out:0:80})" 1; fi
+    if [ -z "$out" ] && [ "$rc" -eq 0 ]; then _record "$name" 0; else _record "$name (expected allow and exit 0, got rc=$rc: ${out:0:80})" 1; fi
   else
-    if [ "$(hook_verdict "$out")" = deny ]; then
+    if [ "$(hook_verdict "$out" "$rc")" = deny ]; then
       _record "$name" 0
     else
-      _record "$name (expected deny, got: ${out:0:80})" 1
+      _record "$name (expected deny, got rc=$rc: ${out:0:80})" 1
     fi
   fi
 }
@@ -341,11 +347,11 @@ echo
 echo "scope + environment (interview guard):"
 _iv_scope() {
   local name="$1" expect="$2" file="$3"
-  local out; out=$(iv_guard "" "$file" 2>&1)
+  local out rc; out=$(iv_guard "" "$file" 2>&1); rc=$?
   if [ "$expect" = "allow" ]; then
-    if [ -z "$out" ]; then _record "$name" 0; else _record "$name (expected allow, got: ${out:0:80})" 1; fi
+    if [ -z "$out" ] && [ "$rc" -eq 0 ]; then _record "$name" 0; else _record "$name (expected allow and exit 0, got rc=$rc: ${out:0:80})" 1; fi
   else
-    if [ "$(hook_verdict "$out")" = deny ]; then _record "$name" 0; else _record "$name (expected deny)" 1; fi
+    if [ "$(hook_verdict "$out" "$rc")" = deny ]; then _record "$name" 0; else _record "$name (expected deny, got rc=$rc)" 1; fi
   fi
 }
 write_interview 0 0   # empty interview so a source edit WOULD deny — proves allowlist bypasses it
@@ -977,10 +983,12 @@ autosync_marker() {
   if [ -n "$k" ]; then echo "$k"; else echo empty; fi
 }
 
-# Run the hook in a sandbox. Extra args are VAR=value env assignments.
+# Run the hook in a sandbox. Extra args are VAR=value env assignments. The fixture is its own
+# sandbox: the hook writes its marker there and the stub sync it starts stays there (spec 084).
 autosync_hook() {
-  local d="$1"; shift
-  ( cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" bash "$d/scripts/template-autosync-hook.sh" )
+  local d="$1" a; shift
+  ( for a in "$@"; do export "$a"; done
+    DRIVE_HOOK_SCRIPT="$d/scripts/template-autosync-hook.sh" drive_hook "$d" "$d" )
 }
 
 _expect() {   # name, expected, actual
@@ -1068,11 +1076,15 @@ rm -rf "$BD"
 # finished would still buy the next session's silence. This is the property the
 # whole retry story rests on.
 JD=$(autosync_sandbox "$SLOW_SYNC")
-( cd "$JD" && env TEMPLATE_AUTOSYNC_LIMIT=8 CLAUDE_PROJECT_DIR="$JD" \
-  bash "$JD/scripts/template-autosync-hook.sh" ) >/dev/null 2>&1 &
+# Its own process group (set -m), signalled as a group: drive_hook puts a subshell between this
+# script and the hook, and TERM to that subshell alone would orphan the hook rather than stop it.
+# A group signal is also what the harness's hook timeout delivers.
+set -m
+autosync_hook "$JD" TEMPLATE_AUTOSYNC_LIMIT=8 >/dev/null 2>&1 &
 JPID=$!
+set +m
 sleep 2
-kill -TERM "$JPID" 2>/dev/null
+kill -TERM -- "-$JPID" 2>/dev/null
 wait "$JPID" 2>/dev/null
 _expect "autosync: a hook killed from outside leaves no marker (SC-1306)" absent "$(autosync_marker "$JD")"
 _expect "autosync: a hook killed from outside had started the sync (SC-1306)" 1 "$(autosync_runs "$JD")"
@@ -1136,14 +1148,28 @@ _expect "autosync: opted out — no marker is written (SC-1305)"  absent "$(auto
 _expect "autosync: opted out — silent (SC-1305)"                ""     "$FOUT"
 rm -rf "$FD"
 
-# Control — the template repo is never its own sync target.
+# Control — the template repo is never its own sync target. Spec 091 R1: it is recognised by its
+# history, so the fixture borrows this clone's objects and moves onto its HEAD (only possible when this
+# clone IS the template), and a URL alone is a project like any other.
 GD=$(autosync_sandbox "$SLOW_SYNC")
+cp "$ROOT/scripts/template-identity.sh" "$GD/scripts/"
 git -C "$GD" remote set-url origin https://github.com/johanolofsson72/Claude.git
-GOUT=$(autosync_hook "$GD" TEMPLATE_AUTOSYNC_LIMIT=2)
-_expect "autosync: the template repo syncs nothing (SC-1299)"        0      "$(autosync_runs "$GD")"
-_expect "autosync: the template repo writes no marker (SC-1299)"     absent "$(autosync_marker "$GD")"
-_expect "autosync: the template repo is silent (SC-1299)"            ""     "$GOUT"
+if git -C "$ROOT" cat-file -e d3cf8238372ce7a37d5d66b115cbcbf9d57bb2b9^{commit} 2>/dev/null; then
+  printf '%s\n' "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/objects" >> "$GD/.git/objects/info/alternates"
+  git -C "$GD" update-ref HEAD "$(git -C "$ROOT" rev-parse HEAD)"
+  GOUT=$(autosync_hook "$GD" TEMPLATE_AUTOSYNC_LIMIT=2)
+  _expect "autosync: the template repo syncs nothing (SC-1299)"        0      "$(autosync_runs "$GD")"
+  _expect "autosync: the template repo writes no marker (SC-1299)"     absent "$(autosync_marker "$GD")"
+  _expect "autosync: the template repo is silent (SC-1299)"            ""     "$GOUT"
+fi
 rm -rf "$GD"
+ID=$(autosync_sandbox "$SLOW_SYNC")
+cp "$ROOT/scripts/template-identity.sh" "$ID/scripts/"
+git -C "$ID" commit -q --allow-empty -m "a project's own root"
+git -C "$ID" remote set-url origin https://github.com/johanolofsson72/Claude.git
+autosync_hook "$ID" TEMPLATE_AUTOSYNC_LIMIT=2 >/dev/null
+_expect "autosync: the template's URL on a project's history still runs the sync (spec 091 R1)" 1 "$(autosync_runs "$ID")"
+rm -rf "$ID"
 
 # The bound must exist even where coreutils does not. Stock macOS ships neither
 # `timeout` nor `gtimeout`; without a bound of its own the hook runs the sync
@@ -1155,8 +1181,8 @@ if [ -n "$GUARD" ]; then
   for c in bash sh git dirname date stat sed tr sleep rm cat head wc mktemp kill; do
     p=$(command -v "$c" 2>/dev/null) && ln -sf "$p" "$NOBIN/$c"
   done
-  HOUT=$(cd "$HD" && "$GUARD" 20 env PATH="$NOBIN" TEMPLATE_AUTOSYNC_LIMIT=2 \
-         CLAUDE_PROJECT_DIR="$HD" bash "$HD/scripts/template-autosync-hook.sh"); HRC=$?
+  HOUT=$(DRIVE_SYNC_TIMEOUT=20 DRIVE_SYNC_PATH="$NOBIN" TEMPLATE_AUTOSYNC_LIMIT=2 \
+         DRIVE_HOOK_SCRIPT="$HD/scripts/template-autosync-hook.sh" drive_hook "$HD" "$HD"); HRC=$?
   _expect       "autosync: bounded even with no timeout binary (SC-1309)"   0           "$HRC"
   _expect_has   "autosync: reports the timeout without coreutils (SC-1309)" "timed out" "$HOUT"
   _expect       "autosync: marks the marker as a timeout too (SC-1309)"     timeout     "$(autosync_marker "$HD")"
@@ -1167,8 +1193,8 @@ if [ -n "$GUARD" ]; then
   # timeout" is true either way — it is the clock that discriminates.
   KD=$(autosync_sandbox "$STUBBORN_SYNC")
   KS=$(date +%s)
-  KOUT=$(cd "$KD" && "$GUARD" 40 env PATH="$NOBIN" TEMPLATE_AUTOSYNC_LIMIT=2 \
-         CLAUDE_PROJECT_DIR="$KD" bash "$KD/scripts/template-autosync-hook.sh")
+  KOUT=$(DRIVE_SYNC_TIMEOUT=40 DRIVE_SYNC_PATH="$NOBIN" TEMPLATE_AUTOSYNC_LIMIT=2 \
+         DRIVE_HOOK_SCRIPT="$KD/scripts/template-autosync-hook.sh" drive_hook "$KD" "$KD")
   KE=$(( $(date +%s) - KS ))
   _expect_under "autosync: watchdog — a sync ignoring TERM is stopped at the bound (SC-1311)" 15 "$KE"
   _expect_has   "autosync: watchdog — a sync ignoring TERM reports a timeout (SC-1311)" "timed out" "$KOUT"

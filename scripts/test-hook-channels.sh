@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-hook-channels.sh — the gate for spec 046.
 #
 #   bash scripts/test-hook-channels.sh
@@ -54,6 +55,8 @@ echo "== 2. every hookSpecificOutput carries a hookEventName =="
 MISSING=""
 for f in scripts/*-hook.sh scripts/emit-*.sh scripts/feature-pipeline-detect.sh; do
   [ -f "$f" ] || continue
+  # A self-test named for the hook it tests (test-allium-check-hook.sh) READS payloads; it emits none.
+  case "$f" in scripts/test-*) continue ;; esac
   EMITS=$(grep 'hookSpecificOutput' "$f" 2>/dev/null | grep -cv 'jq -r')
   [ "${EMITS:-0}" -eq 0 ] && continue
   grep -q 'hookEventName' "$f" || MISSING="$MISSING $f"
@@ -135,6 +138,33 @@ E=$(notice_once PostToolUse "" "k1" "text")
 [ -n "$D" ] && [ -n "$E" ] && ok "no session id → never suppressed" \
                            || bad "missing session id suppressed a reminder"
 rm -rf "${TMPDIR:-/tmp}/claude-hook-notices/$SID" 2>/dev/null
+
+# Spec 109 (F194): survivors of the H6 mutation sample in hook-notice.sh.
+SID="test-$$-109"
+notice_once PostToolUse "$SID" "k1" "text" >/dev/null; R1=$?
+notice_once PostToolUse "$SID" "k1" "text" >/dev/null; R2=$?
+[ "$R1" -eq 0 ] && [ "$R2" -eq 0 ] && ok "109 notice_once exits 0 when it fires and when it is silent (a hook's last command is its exit)" \
+  || bad "109 notice_once exit codes first=$R1 repeat=$R2 (a non-zero exit is a hook error)"
+rm -rf "${TMPDIR:-/tmp}/claude-hook-notices/$SID" 2>/dev/null
+[ "$(notice_session "orientation banner")" = "orientation banner" ] && ok "109 notice_session prints a non-empty banner" \
+  || bad "109 notice_session swallowed a non-empty banner"
+[ -z "$(notice_session "")" ] && notice_session "" && ok "109 notice_session prints nothing for an empty banner and exits 0" \
+  || bad "109 notice_session printed or failed on an empty banner"
+# No hasher on PATH: every call is "first", never "already said" (a lost reminder is the worse failure).
+NOHASH=$(mktemp -d) || exit 1
+for c in tr cut mkdir find rm; do ln -s "$(command -v "$c")" "$NOHASH/$c"; done
+NH=$(PATH="$NOHASH" "$(command -v bash)" -c '. "$1"; hn_first_time s109 k; a=$?; hn_first_time s109 k; echo "$a $?"' _ "$ROOT/scripts/hook-notice.sh")
+[ "$NH" = "0 0" ] && ok "109 no sha256sum/shasum: every call is first" || bad "109 no hasher read as already said ($NH)"
+# A hasher that prints nothing: an empty stamp is no stamp, so every call is first.
+printf '#!/bin/sh\ncat >/dev/null\n' > "$NOHASH/sha256sum"; chmod +x "$NOHASH/sha256sum"
+NH=$(PATH="$NOHASH" "$(command -v bash)" -c '. "$1"; hn_first_time s109e k; a=$?; hn_first_time s109e k; echo "$a $?"' _ "$ROOT/scripts/hook-notice.sh")
+[ "$NH" = "0 0" ] && ok "109 a hasher that prints nothing: every call is first" || bad "109 an empty stamp read as already said ($NH)"
+rm -rf "$NOHASH" "${TMPDIR:-/tmp}/claude-hook-notices/s109" "${TMPDIR:-/tmp}/claude-hook-notices/s109e" 2>/dev/null
+# A state dir that cannot be made (its base is a file): every call is first, never "already said".
+NOREC=$(mktemp) || exit 1
+NR=$(bash -c '. "$1"; hn_first_time s109 k "$2"; a=$?; hn_first_time s109 k "$2"; echo "$a $?"' _ "$ROOT/scripts/hook-notice.sh" "$NOREC")
+[ "$NR" = "0 0" ] && ok "109 a state dir that cannot be made: every call is first" || bad "109 an unrecordable stamp read as already said ($NR)"
+rm -f "$NOREC"
 
 echo "== 8. the spec-coverage reminder does not fire on the register =="
 # specs/INDEX.md contains the word "spec" in its path like every file under
@@ -286,10 +316,12 @@ for path in sys.argv[1:]:
                 seen += len(KEY.findall(c))
                 if len(KEY.findall(c)) > len(EVENT.findall(c)):
                     print(f"{path.rsplit('/', 1)[-1]} {ev} matcher={g.get('matcher', '')}")
-# The template ships one inline deny (the sensitive-file rule). Seeing none means
-# the pattern stopped matching, which must not read as clean.
-if seen == 0:
-    print("inline:none-seen")
+# Since spec 083 the template ships no inline deny (the sensitive-file rule became
+# scripts/sensitive-file-guard-hook.sh), so zero seen is normal. The pattern must
+# still recognise one, or a project's own inline deny would read as clean.
+SAMPLE = r'''echo '{\"hookSpecificOutput\": {\"permissionDecision\": \"deny\"}}' '''
+if not KEY.findall(SAMPLE) or len(KEY.findall(SAMPLE)) <= len(EVENT.findall(SAMPLE)):
+    print("inline:pattern-broken")
 PY3
 }
 INLINE=$(inline_bare)
@@ -344,10 +376,19 @@ echo "== 13. hook_verdict reads what the CLI reads =="
   && ok "the well-formed deny is a deny" || bad "the well-formed deny is not read"
 [ "$(hook_verdict '')" = none ] && [ "$(hook_verdict 'not json')" = invalid ] \
   && ok "empty is none, garbage is invalid" || bad "empty/garbage misread"
+# 092-AC-2 (R2, F102): the exit code is part of the verdict when it is passed.
+WFD='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"}}'
+[ "$(hook_verdict "$WFD" 1)" = exit-1 ] && [ "$(hook_verdict "$WFD" 2)" = exit-2 ] && [ "$(hook_verdict '' 1)" = exit-1 ] \
+  && ok "092-AC-2 a well-formed deny with exit 1 is exit-1, not deny" || bad "092-AC-2 a non-zero exit still reads as a verdict"
+[ "$(hook_verdict "$WFD" 0)" = deny ] && [ "$(hook_verdict "$WFD")" = deny ] && [ "$(hook_verdict '' 0)" = none ] \
+  && ok "092-AC-2 exit 0, or no exit code passed: the output decides as before" || bad "092-AC-2 rc 0 / no rc changed the verdict"
 # A real guard, then the same guard with the field stripped: deny, then dropped.
 GV=$(mktemp -d) || exit 1
 mkdir -p "$GV/.git" "$GV/src"; echo '{}' > "$GV/package.json"
 sed -e 's/hookEventName: "PreToolUse", //' "$ROOT/scripts/spec-register-guard-hook.sh" > "$GV/bare-guard.sh"
+# Since spec 083 the guards print through guard-lib.sh, so the field is stripped there too.
+sed -e 's/"hookEventName":"PreToolUse",//' "$ROOT/scripts/guard-lib.sh" > "$GV/guard-lib.sh"
+cp "$ROOT/scripts/hook-notice.sh" "$GV/"
 P="{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$GV/src/a.ts\"}}"
 # The CLI reads stdout JSON only on exit 0; a deny that exits 1 is not a deny.
 O1=$(printf '%s' "$P" | bash "$ROOT/scripts/spec-register-guard-hook.sh" 2>/dev/null); RC1=$?
@@ -359,7 +400,8 @@ V2=$(hook_verdict "$(printf '%s' "$P" | bash "$GV/bare-guard.sh" 2>/dev/null)")
 # resolves the active row through spec_active.py next to it, so the copy gets one.
 mkdir -p "$GV/specs" "$GV/g"
 printf '# Spec register\n\n## Specs\n\n- [ ] 001 — foo — full track — x\n' > "$GV/specs/INDEX.md"
-cp "$ROOT/scripts/spec_active.py" "$GV/g/"
+cp "$ROOT/scripts/spec_active.py" "$ROOT/scripts/hook-notice.sh" "$GV/g/"
+cp "$GV/guard-lib.sh" "$GV/g/"
 sed -e 's/hookEventName: "PreToolUse", //' -e '/"hookEventName": "PreToolUse",/d' \
   "$ROOT/scripts/pipeline-state-guard-hook.sh" > "$GV/g/pipeline-state-guard-hook.sh"
 V3=$(hook_verdict "$(printf '%s' "$P" | CLAUDE_PROJECT_DIR="$GV" bash "$ROOT/scripts/pipeline-state-guard-hook.sh" 2>/dev/null)")
@@ -434,6 +476,41 @@ probe_exit() { PATH="$FK:$PATH" FAKE_CLI="$1" PROBE_MODES="${2:-bypassPermission
 [ "$(PATH="/usr/bin:/bin" bash "$ROOT/scripts/probe-live-deny.sh" >/dev/null 2>&1; echo $?)" = 2 ] \
   && ok "no claude on PATH: exit 2" || bad "missing CLI not reported"
 rm -rf "$FK"
+
+echo
+echo "[095-R4] the guards that keep settings and trust stores also see MCP and plugin tools  (095-AC-3)"
+# Claude Code matches a PreToolUse matcher as a regular expression over the tool name. A matcher that
+# lists built-in tools only lets mcp__fs__write_file reach the settings files with no guard run (F116).
+for g in settings-edit-guard-hook.sh trust-anchor-guard-hook.sh; do
+  M=$(jq -r --arg g "$g" '[.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains($g))) | .matcher] | .[]' \
+      "$ROOT/.claude/settings.json" 2>/dev/null)
+  if [ -z "$M" ]; then bad "095-AC-3 $g is not wired in .claude/settings.json"; continue; fi
+  if python3 -c 'import re,sys; sys.exit(0 if all(re.fullmatch(m, "mcp__fs__write_file") for m in sys.argv[1:]) else 1)' $M; then
+    ok "095-AC-3 $g's matcher matches mcp__fs__write_file"
+  else
+    bad "095-AC-3 $g's matcher ($M) misses mcp__fs__write_file: add |mcp__.* (the developer's edit, 089 O3)"
+  fi
+done
+
+# F235: an `if: Edit(<glob>)` gate never fires on Write, so a file born by Write (spec.md from
+# /speckit-specify, a new .cs or .md) skipped every PostToolUse check gated that way. Row 104
+# twinned allium-check-hook only. Every Edit(<glob>) gate in a group whose matcher takes Write
+# needs a Write(<same glob>) twin running the same command.
+MISSING=$(jq -r '[.hooks.PostToolUse[]
+    | select((.matcher // "") | split("|") | index("Write"))
+    | .hooks as $h | $h[]
+    | select((.if // "") | startswith("Edit("))
+    | . as $e | ("Write" + ($e.if | ltrimstr("Edit"))) as $w
+    | select([$h[] | select(.if == $w and .command == $e.command)] | length == 0)
+    | "\($e.if) -> \([$e.command | scan("[A-Za-z0-9_-]+\\.sh")] | .[0] // "inline command")"]
+    | .[]' "$ROOT/.claude/settings.json" 2>/dev/null); JQ_RC=$?
+if [ "$JQ_RC" -ne 0 ]; then
+  bad "F235 twin check could not read the PostToolUse groups (jq exit $JQ_RC)"   # H7: an error is not a pass
+elif [ -z "$MISSING" ]; then
+  ok "F235 every PostToolUse Edit(<glob>) gate has a Write(<glob>) twin"
+else
+  while IFS= read -r m; do bad "F235 no Write twin for $m (the developer's edit, 089 O3)"; done <<<"$MISSING"
+fi
 
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"

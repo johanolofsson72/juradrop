@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Harness for spec 007m — proves which spec the enforcement guards think is active.
 #
 # WHY THIS EXISTS
@@ -54,6 +55,11 @@ GUARD_REGISTER="$GUARD_DIR/spec-register-guard-hook.sh"
 for g in "$GUARD_STATE" "$GUARD_INTERVIEW"; do
   [ -f "$g" ] || { echo "HARNESS ERROR: guard not found: $g" >&2; exit 2; }
 done
+
+# These fixtures pin WHICH spec the guards resolve, on full-track rows with no acceptance.md.
+# The acceptance-case step (spec 080) would deny every one of them for a reason this suite is not
+# about; it has its own suite, test-acceptance-cases.sh.
+export SPEC_ACCEPTANCE=off
 
 # --expect-prefix inverts the expectations for the two fixtures whose whole
 # point is that the pre-fix scripts get them wrong. Everything else is expected
@@ -510,6 +516,7 @@ if want noresolver && [ "$EXPECT_PREFIX" -eq 0 ]; then
   echo "FIXTURE noresolver — spec_active.py missing: the unchanged resolver-failure text"
   BARE="$WORK/bare-guards"; mkdir -p "$BARE"
   cp "$GUARD_STATE" "$GUARD_INTERVIEW" "$BARE/"
+  cp "$(dirname "$GUARD_STATE")/guard-lib.sh" "$(dirname "$GUARD_STATE")/hook-notice.sh" "$BARE/"   # spec 083
   ROOT=$(make_fixture noresolver '# Spec register
 
 ## Specs

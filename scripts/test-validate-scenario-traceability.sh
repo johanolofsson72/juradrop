@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-validate-scenario-traceability.sh — harness for scripts/validate-scenario-traceability.sh.
 #
 # WHY THIS EXISTS: the gate it tests was, for months, a name in four comments and nothing else —
@@ -127,6 +128,11 @@ echo
 
 # -------------------------------------------------------------------- cases --
 
+# case0 — --help prints the header and exits 0 (085, F073: an `exit 1` there survived every case).
+OUT=$(bash "$SCRIPT" --help 2>&1); RC=$?
+if [ "$RC" -eq 0 ] && grep -q 'scenario' <<< "$OUT"; then ok "case0-help"
+else bad "case0-help" "expected exit 0 and the header, got $RC: $(printf '%s' "$OUT" | head -2)"; fi
+
 # case1 — a clean map: every claimed row is referenced, nothing dangles.
 proj=$(new_project)
 { map_header; row 901 "$V"; row 902 "$T"; } > "$proj/specs/SCENARIOS.md"
@@ -239,6 +245,10 @@ proj=$(new_project)
 { map_header; row 901 "$V"; } > "$proj/specs/SCENARIOS.md"
 run_gate "$proj" --not-a-flag
 if [ "$RC" -eq 2 ]; then ok "case12-usage-error"; else bad "case12-usage-error" "expected exit 2, got $RC: $OUT"; fi
+# 092-AC-4 (R6): a trailing --dir with no value is a usage error that names the flag.
+run_gate "$proj" --dir
+case "$RC:$OUT" in 2:*--dir*) ok "case12b-dir-without-value (092-AC-4)" ;;
+  *) bad "case12b-dir-without-value (092-AC-4)" "expected exit 2 naming --dir, got $RC: $OUT" ;; esac
 
 # case13 — the split layout classifies identically to the single-file one. Same rows, different
 # shape; the answer must not depend on where the rows live.
@@ -318,6 +328,22 @@ if [ "$RC" -eq 6 ] && grep -q 'duplicate' <<< "$OUT" && grep -q "$(id 917)" <<< 
   ok "case17-duplicate-id"
 else
   bad "case17-duplicate-id" "expected exit 6 naming the id under duplicate, got $RC: $OUT"
+fi
+
+# case17b — the same collision across two FEATURE FILES of a split map (row 110, F213). That is how
+# two lanes produce it: each spec writes its own scenarios/<slug>.md, and neither file has a
+# duplicate on its own. F213 reported no gate catching it; this gate did, and this case keeps it so.
+proj=$(new_project)
+mkdir -p "$proj/specs/scenarios"
+{ map_header; } > "$proj/specs/SCENARIOS.md"
+{ map_header; row 917 "$V"; } > "$proj/specs/scenarios/123-lane-a.md"
+{ map_header; row 917 "$V"; } > "$proj/specs/scenarios/126-lane-b.md"
+write_test "$proj" "a.test.ts" 917
+run_gate "$proj"
+if [ "$RC" -eq 6 ] && grep -q 'duplicate' <<< "$OUT" && grep -q "$(id 917)" <<< "$OUT"; then
+  ok "case17b-duplicate-across-feature-files"
+else
+  bad "case17b-duplicate-across-feature-files" "expected exit 6 naming the id, got $RC: $OUT"
 fi
 
 # case16 — an EMPTY cell, which is the trap the tab delimiter brought with it. A tab is IFS
@@ -663,6 +689,50 @@ else
   bad "case38-empty-declaration-refuses" "expected exit 4 for an empty declaration, got $RC: $OUT"
 fi
 
+# case51 — A GLOB ROOT CREDITS A SCRIPT SELF-TEST AND NOTHING ELSE IN ITS DIRECTORY (spec 086, F005).
+# ighweld F047: a scenario proven by scripts/test-x.sh could not be credited without listing scripts/,
+# which admits every source comment there as proof (row 012). `scripts/test-*.sh` reads the self-tests
+# only. This runs from the template's own tree, where scripts/test-*.sh matches ninety files: a
+# declaration the shell globbed would hand the gate those paths instead of the pattern.
+proj=$(new_project)
+mkdir -p "$proj/scripts"
+{ map_header; row 901 "$V"; row 902 "$V"; } > "$proj/specs/SCENARIOS.md"
+{ printf '#!/bin/bash\n'; printf '# proves %s\n' "$(id 901)"; } > "$proj/scripts/test-thing.sh"
+{ printf '#!/bin/bash\n'; printf '# implements %s\n' "$(id 902)"; } > "$proj/scripts/thing.sh"
+printf 'tests\nscripts/test-*.sh\n' > "$proj/specs/traceability-roots"
+OUT=$(cd "$REPO_ROOT" && bash "$SCRIPT" --dir "$proj/specs" 2>&1); RC=$?
+if [ "$RC" -eq 1 ] && grep -q "$(id 902)" <<< "$OUT" && ! grep -q "$(id 901)" <<< "$OUT"; then
+  ok "case51-glob-root-reads-the-self-test-not-the-source"
+else
+  bad "case51-glob-root-reads-the-self-test-not-the-source" "expected exit 1 with 902 uncovered and 901 credited, got $RC: $OUT"
+fi
+
+# case52 — a glob root that matches nothing refuses, like a missing root (zero files read is not clean).
+proj=$(new_project)
+mkdir -p "$proj/scripts"
+{ map_header; row 901 "$V"; } > "$proj/specs/SCENARIOS.md"
+{ printf 'spec\n'; printf 'it covers %s\n' "$(id 901)"; } > "$proj/tests/a.spec.ts"
+printf 'tests\nscripts/nope-*.sh\n' > "$proj/specs/traceability-roots"
+run_gate "$proj"
+if [ "$RC" -eq 4 ] && grep -q 'matches no file: scripts/nope-\*.sh' <<< "$OUT"; then
+  ok "case52-glob-root-matching-nothing-refuses"
+else
+  bad "case52-glob-root-matching-nothing-refuses" "expected exit 4 naming the pattern, got $RC: $OUT"
+fi
+
+# case53 — the same root through --roots, and only files directly in the directory count.
+proj=$(new_project)
+mkdir -p "$proj/scripts/deeper"
+{ map_header; row 901 "$V"; row 903 "$V"; } > "$proj/specs/SCENARIOS.md"
+{ printf '#!/bin/bash\n'; printf '# proves %s\n' "$(id 901)"; } > "$proj/scripts/test-thing.sh"
+{ printf '#!/bin/bash\n'; printf '# proves %s\n' "$(id 903)"; } > "$proj/scripts/deeper/test-other.sh"
+run_gate "$proj" --roots 'scripts/test-*.sh'
+if [ "$RC" -eq 1 ] && grep -q "$(id 903)" <<< "$OUT" && ! grep -q "$(id 901)" <<< "$OUT"; then
+  ok "case53-glob-root-via-flag-is-one-directory-deep"
+else
+  bad "case53-glob-root-via-flag-is-one-directory-deep" "expected exit 1 with only 903 uncovered, got $RC: $OUT"
+fi
+
 # case39 — NO DECLARATION MEANS NOTHING CHANGED. The additive property, asserted rather than
 # assumed: every project in the fleet that does not carry the file must behave exactly as it did
 # before this feature existed.
@@ -893,6 +963,26 @@ if [ "$RC" -eq 0 ]; then
   ok "case46-chained-underscore-ids-both-count"
 else
   bad "case46-chained-underscore-ids-both-count" "expected exit 0, got $RC: $OUT"
+fi
+rm -rf "$proj"
+
+# case46b — THE UNDERSCORE FORM ALSO ENDS AT A PAREN (row 110, F237, from hireflow F011). A method
+# named for its scenario and nothing else is `Foo_SC040()`: no trailing `_`, so the id was not read
+# and a covered row was reported uncovered. The negative beside it keeps the leading-separator rule:
+# `X<id>(` has a letter before the prefix and must stay invisible, so row 904 is uncovered (exit 1).
+proj=$(new_project)
+{ map_header; row 901 "$V"; row 902 "$V"; row 903 "$V"; row 904 "$V"; } > "$proj/specs/SCENARIOS.md"
+{
+  printf 'public void Checkout_%s901()\n' "$P"
+  printf 'public void %s902_%s903(int x)\n' "$P" "$P"
+  printf 'var y = X%s904(1);\n' "$P"
+} > "$proj/tests/Paren.cs"
+run_gate "$proj"
+if [ "$RC" -eq 1 ] && grep -q "$(id 904)" <<< "$OUT" \
+   && ! grep -qE "$(id 901)|$(id 902)|$(id 903)" <<< "$(sed -n '/^uncovered/,/^$/p' <<< "$OUT")"; then
+  ok "case46b-underscore-id-before-paren"
+else
+  bad "case46b-underscore-id-before-paren" "expected 901-903 covered and 904 uncovered (exit 1), got $RC: $OUT"
 fi
 rm -rf "$proj"
 
@@ -1241,10 +1331,18 @@ if [ "$RUN_SABOTAGE" -eq 1 ] && [ "$FAIL" -eq 0 ]; then
   # live in tests/ the constant is indistinguishable from the discovery, so every case above except
   # these two stays green either way. The defect only appears where the suite is somewhere else,
   # which is exactly where nobody was looking.
-  # Single-quoted like its siblings, but with no disable directive: the replacement holds no
-  # expansion for SC2016 to warn about, and a directive that guards nothing is the kind of noise
-  # this file is otherwise careful to keep out.
-  replace_region "$SCRIPT" "$SABDIR/l.sh" roots-discovery 'ROOTS="tests"'
+  # The replacement keeps the GUARD and changes only what is inside it, which is what "replaced by
+  # a constant" has to mean for this arm to prove anything. A bare `ROOTS="tests"` would also
+  # override an explicit `--roots` and an honoured declaration, so case35 and case38 would go red
+  # beside the two named here and the arm would be testing three defences at once.
+  #
+  # It once also deleted `ROOTS_DECLARED=0`, because the gate's `roots-discovery` region enclosed
+  # its `roots-declaration` region, and the copy died on `set -u` at the first read of that
+  # variable — every case red, `case1-clean` included, on breakage this arm did not cause. The gate
+  # un-nested the two markers; this is the other half of the same fix (agentcrm spec 080).
+  # shellcheck disable=SC2016
+  replace_region "$SCRIPT" "$SABDIR/l.sh" roots-discovery \
+    'if [ "$ROOTS_EXPLICIT" -eq 0 ] && [ "$ROOTS_DECLARED" -eq 0 ]; then ROOTS="tests"; fi'
   sab_run "$SABDIR/l.sh"
   expect_red "roots-discovery-replaced-by-constant" "$SAB_OUT" \
     case30-discovery-reads-e2e case31-discovery-without-a-tests-dir || SAB_FAIL=1

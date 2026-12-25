@@ -27,16 +27,17 @@ set -u
 
 DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 PROJECT_ROOT=""
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
   if [ -e "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 [ -n "$PROJECT_ROOT" ] || exit 0
 [ -f "$PROJECT_ROOT/specs/INDEX.md" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$SCRIPT_DIR/lane_status.py" ] || exit 0
 
 MSG=$(python3 "$SCRIPT_DIR/lane_status.py" --root "$PROJECT_ROOT" 2>/dev/null)
@@ -47,6 +48,6 @@ MSG="$MSG
 Ask \"is there anything for me to do?\" for the full picture (bash scripts/lane-status.sh)."
 
 # SPEC 046 — orientation is addressed to Claude, not to the developer.
-. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
+. "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/hook-notice.sh"
 notice_model SessionStart "$MSG"
 exit 0

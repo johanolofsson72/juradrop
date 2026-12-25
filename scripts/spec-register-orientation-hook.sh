@@ -21,7 +21,7 @@ set -u
 # not appear, and --sync-feature-json did not run, leaving spec-kit's
 # feature.json naming the PREVIOUS spec. That last one is the defect 007m exists
 # to prevent, re-entering through the lookup path rather than the parser.
-_ORIENT_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+_ORIENT_SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 
 # SPEC 046 — this brief is written FOR Claude: which row is next, what is due,
 # what the run log said last time. It went out as `systemMessage`, which the CLI
@@ -30,12 +30,35 @@ _ORIENT_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && p
 # additionalContext puts it where it was always addressed.
 . "$_ORIENT_SCRIPT_DIR/hook-notice.sh"
 
+# SPEC 083 (R11, F044) — the guards read every payload with jq, fall back to python3, and with neither
+# the three pipeline guards deny every source edit while the rest allow. That is a machine-wide state,
+# so it is said once per session, here, before any of the early exits below — a project with no
+# register is still guarded. Silent when both tools are present, which is every provisioned machine.
+PARSER_NOTE=""
+_has_jq=0; _has_py=0
+command -v jq >/dev/null 2>&1 && _has_jq=1
+command -v python3 >/dev/null 2>&1 && _has_py=1
+if [ "$_has_jq" -eq 0 ] && [ "$_has_py" -eq 0 ]; then
+  PARSER_NOTE="⚠ Neither jq nor python3 is on PATH. The PreToolUse guards cannot read their payloads: spec-register, pipeline-state and spec-interview DENY every source-code edit, the sensitive-file and destructive-command guards deny what they cannot classify, and core-machinery, core-owed-tick and bash-write ALLOW unchecked. Install jq (brew install jq · apt/dnf/pacman install jq · winget install jqlang.jq) and python3.
+"
+elif [ "$_has_jq" -eq 0 ]; then
+  PARSER_NOTE="· jq is not on PATH; the PreToolUse guards read payloads through python3 instead (slower, same verdicts). Install jq to restore the fast path.
+"
+elif [ "$_has_py" -eq 0 ]; then
+  PARSER_NOTE="⚠ python3 is not on PATH. pipeline-state and spec-interview cannot resolve the active spec and DENY every source-code edit; the sensitive-file and destructive-command guards deny what they cannot classify; bash-write ALLOWS shell writes unchecked. Install python3.
+"
+fi
+_ORIENT_EMITTED=0
+orient_emit() { _ORIENT_EMITTED=1; notice_model SessionStart "${PARSER_NOTE}$1"; }
+trap '[ "$_ORIENT_EMITTED" -eq 0 ] && [ -n "$PARSER_NOTE" ] && notice_model SessionStart "$PARSER_NOTE"' EXIT
+
 DIR="$PWD"
 FOUND_REG=""
 LANG_MARKER=""
 PROJECT_ROOT=""
 REPO_FOUND=0
 
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
   if [ -z "$FOUND_REG" ] && [ -f "$DIR/specs/INDEX.md" ]; then
     FOUND_REG="$DIR/specs/INDEX.md"
@@ -52,12 +75,12 @@ while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
   if [ -z "$LANG_MARKER" ]; then
     if ls "$DIR"/*.sln >/dev/null 2>&1; then LANG_MARKER="*.sln"; [ -z "$PROJECT_ROOT" ] && PROJECT_ROOT="$DIR"; fi
   fi
-  if [ -d "$DIR/.git" ]; then
+  if [ -e "$DIR/.git" ]; then
     REPO_FOUND=1
     [ -z "$PROJECT_ROOT" ] && PROJECT_ROOT="$DIR"
     break
   fi
-  DIR=$(dirname "$DIR")
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 
 # Case 1: register exists → status line
@@ -107,10 +130,16 @@ if [ -n "$FOUND_REG" ]; then
         # registers in Swedish.
         if ($0 ~ /—[[:space:]]*(standing|st\303\245ende)[[:space:]]*—/) next
         owner = ""
-        if (match($0, /—[[:space:]]*@[A-Za-z0-9._-]+[[:space:]]*$/)) {
-          owner = substr($0, RSTART, RLENGTH)
-          sub(/^—[[:space:]]*@/, "", owner); gsub(/[[:space:]]/, "", owner)
-          owner = tolower(owner)
+        # The LAST @name token, after whitespace or an em dash, before whitespace or the end
+        # (row 110, F210): `— @johan approved F612` belongs to johan. Same grammar as
+        # spec_active.py and lane_status.py. A literal em dash matches
+        # under either locale.
+        rest = $0
+        while (match(rest, /(^|[[:space:]]|—)@[A-Za-z0-9._-]+([[:space:]]|$)/)) {
+          tag = substr(rest, RSTART, RLENGTH)
+          rest = substr(rest, RSTART + RLENGTH - 1)
+          sub(/^[^@]*@/, "", tag); gsub(/[[:space:]]/, "", tag)
+          owner = tolower(tag)
         }
         if (lane != "" && owner != "" && owner != lane) next
         mine = (lane != "" && owner == lane)
@@ -163,6 +192,19 @@ if [ -n "$FOUND_REG" ]; then
       NEXT_LINE="(register complete — all ${TOTAL} specs done)"
     fi
   fi
+  # Spec 086 (F025): what the Next row's `needs …` clause holds. The row is still Next — the guards
+  # resolve the same one — but a dependency that is not ticked, or a condition no script can check,
+  # is said before work starts instead of discovered halfway through it.
+  NEEDS_WARN=""
+  case "$NEXT_LINE" in
+    "("*) ;;
+    *) if [ "$_has_py" = 1 ] && [ -f "$_ORIENT_SCRIPT_DIR/lane_status.py" ]; then
+         _needs_id=${NEXT_LINE%% *}
+         _needs_out=$(python3 "$_ORIENT_SCRIPT_DIR/lane_status.py" --root "${PROJECT_ROOT:-$PWD}" --needs-note "$_needs_id" 2>/dev/null)
+         [ -n "$_needs_out" ] && NEEDS_WARN="
+$_needs_out"
+       fi ;;
+  esac
   LANE_NOTE=""
   [ -n "$LANE" ] && LANE_NOTE="
 Lane: @${LANE} (SPEC_OWNER). Rows tagged for the other developer are hidden from this
@@ -407,12 +449,12 @@ ${TAIL_LINES}"
     # never fires however badly the register diverges.
     CONV_RAW=$(cd "$PROJECT_ROOT" && bash scripts/register-convergence.sh --quiet 2>/dev/null)
     CONV_RC=$?
-    CONV_LINE=$(printf '%s\n' "$CONV_RAW" | head -1)
+    CONV_LINE=$(printf '%s\n' "$CONV_RAW" | sed -n 1p)
     # A developer who already answered the stop with a freeze (row 077) should not be asked again
     # every session. The freeze line replaces the three-ways-out banner and says what it permits.
     FREEZE_LINE=$(cd "$PROJECT_ROOT" && bash scripts/register-convergence.sh --freeze 2>/dev/null)
     FREEZE_RC=$?
-    FREEZE_LINE=$(printf '%s\n' "$FREEZE_LINE" | head -1)
+    FREEZE_LINE=$(printf '%s\n' "$FREEZE_LINE" | sed -n 1p)
     # Only 0/2/3 are a freeze. 4 (malformed line) is surfaced on its own and does NOT silence the
     # convergence stop; 5/127 (cannot evaluate: partial sync, no python3) fall through to it.
     FREEZE_BAD=""
@@ -440,19 +482,19 @@ ${CONV_LINE:+· ${CONV_LINE}
     fi
   fi
 
-  ACTIONABLE="${CHECKPOINT_DUE}${CLEAR_BANNER}${SIZE_WARN}${RUNLOG_TAIL}${DUP_WARN}${CONVERGE_WARN}${FREEZE_BAD:-}${MAINT_DUE}"
+  ACTIONABLE="${NEEDS_WARN}${CHECKPOINT_DUE}${CLEAR_BANNER}${SIZE_WARN}${RUNLOG_TAIL}${DUP_WARN}${CONVERGE_WARN}${FREEZE_BAD:-}${MAINT_DUE}"
   if [ -z "$ACTIONABLE" ] && [ "$BLOCK" -eq 0 ] && [ "$PROG" -eq 0 ]; then
     MSG="Register: ${DONE}/${TOTAL} done${LANE:+ · lane @${LANE}} · next: ${NEXT_LINE} · (.claude/rules/spec-register.md — one spec end-to-end, then stop)${SIZE_NOTE}"
-    notice_model SessionStart "$MSG"
+    orient_emit "$MSG"
     exit 0
   fi
 
   MSG="Spec register: ${FOUND_REG}
 Totals — Total: ${TOTAL} | Done: ${DONE} | In-progress: ${PROG} | Blocked: ${BLOCK} | Todo: ${TODO}
-Next: ${NEXT_LINE}${LANE_NOTE}${DUP_WARN}${CONVERGE_WARN}${FREEZE_BAD:-}${CHECKPOINT_DUE}${MAINT_DUE}${CLEAR_BANNER}${SIZE_WARN}${SIZE_NOTE}${RUNLOG_TAIL}
+Next: ${NEXT_LINE}${NEEDS_WARN}${LANE_NOTE}${DUP_WARN}${CONVERGE_WARN}${FREEZE_BAD:-}${CHECKPOINT_DUE}${MAINT_DUE}${CLEAR_BANNER}${SIZE_WARN}${SIZE_NOTE}${RUNLOG_TAIL}
 
 Per .claude/rules/spec-register.md: work this row end-to-end through the pipeline, commit and push to the working branch directly (that rule and .claude/rules/project-workflow.md are solo/direct-push — no feature branch, no PR, no merge step, unless this project's own workflow memory says otherwise), tick the register, then stop with the status summary. No mid-spec stops except real ambiguity, hard blocker, Allium/TLA+ findings, or a register-rewrite proposal."
-  notice_model SessionStart "$MSG"
+  orient_emit "$MSG"
   exit 0
 fi
 
@@ -466,7 +508,7 @@ Bootstrap:
   3. Write specs/INDEX.md with the register + a dated Register history entry.
   4. git commit + git push origin main.
   5. Then start spec 001 with /specify."
-  notice_model SessionStart "$MSG"
+  orient_emit "$MSG"
   exit 0
 fi
 

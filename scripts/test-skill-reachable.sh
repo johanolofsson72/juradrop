@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Self-test for scripts/skill-reachable.sh and the two places that call it (spec 006):
 # scripts/ui-design-hook.sh and section 3h of scripts/project-maintenance.sh.
 #
@@ -126,7 +127,10 @@ M="$TMP/maint$N"; mkdir -p "$M/scripts"
 cp "$SR" "$M/scripts/"; printf '#!/bin/bash\nexit 0\n' > "$M/scripts/project-freshness.sh"
 # A passing portability pair too: without it section 6c reports [SETUP] (row 033) and M1a counts three.
 printf '#!/bin/bash\nexit 0\n' > "$M/scripts/validate-portability.sh"; : > "$M/scripts/portability_audit.py"
-chmod +x "$M/scripts/skill-reachable.sh" "$M/scripts/project-freshness.sh" "$M/scripts/validate-portability.sh"
+# Spec 086: and the stubs 2c, 6b and 6f now need, or each would add a [SETUP] finding.
+for s in validate-no-sigpipe-assertions.sh register-convergence.sh validate-hooks.sh; do printf '#!/bin/bash\nexit 0\n' > "$M/scripts/$s"; done
+: > "$M/scripts/carve_audit.py"
+chmod +x "$M"/scripts/*.sh
 OUT=$(cd "$M" && CLAUDE_CONFIG_DIR="$CFG" CLAUDE_PROJECT_DIR="$M" bash "$MAINT" 2>&1)
 expect_rc "M1 missing skills make the pass report findings" 1 $?
 expect_contains "M1a ...exactly the two, so a note would not pass for a finding" "project-maintenance: 2 finding(s)" "$OUT"

@@ -171,3 +171,137 @@ Otherwise: keep going. The pipeline is one task, not seven.
 ## Why this rule exists
 
 Without it, Claude tends to short-circuit the pipeline on prompts that "feel small" or arrive without an explicit `/speckit-specify` invocation. The result is: no functional inventory (so tests cover 3 of 12 functions), no Allium baseline (so drift cannot be detected), no TLA+ invariants (so race conditions are not caught), and no destructive tests (so the feature ships brittle). Every one of those failure modes has bitten this project before. The pipeline is the deterministic fix.
+
+---
+
+## The rule as it stood before spec 081
+
+Spec 081 shortened `.claude/rules/feature-pipeline.md` to fit the 40 KB always-loaded budget. Its full text on
+2026-10-01 follows, word for word, headings demoted one level.
+
+## Feature pipeline rule (auto-trigger, end-to-end execution)
+
+The speckit + Allium + TLA+ pipeline is **not optional** for non-trivial work. Long form (spec-kit version history, 1.0 changes, why each phase exists, enforcement internals): `.claude/docs/feature-pipeline-rationale.md`.
+
+> **Platform-neutral — EVERY spec runs the full speckit pipeline, web or mobile (non-negotiable).** Native apps (React Native / Expo · Flutter) substitute Maestro/Patrol/`integration_test` flows + component/widget tests for "browser tests" (`.claude/rules/specs.md`, `.claude/docs/testing-mobile.md`); every phase and hook fires on mobile too (`pubspec.yaml` and `package.json` are language markers). Three `PreToolUse` guards block source edits (`.dart`, `.tsx`, `.cs`, …) until the artifacts exist — **`spec-register-guard`**, **`pipeline-state-guard`**, **`spec-interview-guard`** — with no mobile bypass.
+
+### The contract (BLOCKING)
+
+Every request that is **not** a trivial one-file fix goes through the pipeline. You need no permission to start it — the user authorized it by giving you the work.
+
+```
+/speckit-specify → SPEC INTERVIEW → /speckit-clarify → /allium:elicit → /speckit-plan → /speckit-tasks → /speckit-analyze → /speckit-implement
+                   (15–25 Q, every   (auto-pick,       (full/light                                         (auto-applies
+                    spec)             every track)      tracks only)                                        remediations)
+→ /speckit-converge (loop back to implement until it appends nothing) → /simplify → browser tests (functional + destructive) → /tla
+```
+
+- **Spec interview** — mandatory on every spec, after specify, before clarify; `interview.md` ≥ 15 answers, base AUTO-answered (`.claude/rules/spec-interview.md`).
+- **`/speckit-clarify`** — mandatory on every track right after the interview; auto-pick hook accepts recommended answers (falls back to `AskUserQuestion` only with no defensible recommendation). `specify → plan` directly is the canonical skip and is forbidden.
+- **`/speckit-analyze`** — mandatory between tasks and implement; its hook auto-applies every remediation and auto-chains to implement. No stop in `tasks → analyze → apply → implement`.
+- **`/speckit-converge`** — mandatory after implement (spec-kit 0.16+): appends unbuilt work to `tasks.md`; if it appends anything, implement it and converge again. Skip only on spec-only.
+- **`/simplify`** — after converge stops appending, on the changed code, before tests (quality only; never substitutes for `/code-review` or tests). Skip on spec-only.
+
+**Override (BLOCKING) — the spec-kit 1.0 checklist stop is not a permission gate.** `/speckit-implement` says *"STOP and ask: Some checklists have unchecked items. Do you want to proceed with implementation anyway? (yes/no)"*. **Do not ask it.** Read and judge the unchecked items; tick the satisfied ones; record real gaps in the spec and `<spec-dir>/run-log.md` and report them in the per-spec status summary. Never relay the prompt in any form, including as an `AskUserQuestion`. `scripts/speckit-extension-policy.sh` rewrites the STOP block (and the `_[Wait for user response]_` line in `speckit-specify/SKILL.md`) after every `specify init`; when upstream wording changes it warns instead, and this rule governs.
+
+**Command names.** Use the hyphenated skills: `/speckit-specify`, `/speckit-clarify`, `/speckit-plan`, `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`, `/speckit-converge` (plus `/speckit-constitution` — once at project init via `/project-wizard` — and optional `/speckit-checklist`). `/allium:elicit` and `/tla` are this project's own skills. `/speckit-taskstoissues` is **not used**; the `speckit-git-*` skills are disabled by the extension policy. spec-kit is **pinned** in `scripts/speckit-version`; `bash scripts/speckit-sync.sh` brings the CLI and `.specify/` to it (`--check` to only look). Never install it from an untagged `git+…spec-kit.git`.
+
+The whole chain is **one task** (`.claude/rules/continuous-execution.md`). Allium/TLA+ findings get per-finding decisions (`.claude/rules/validation-followup.md`).
+
+### Triage — what to actually run
+
+Classify after `/speckit-specify` per `specs.md`. Do not force full on everything (fabricated `.allium` files surface as false drift).
+
+| Spec shape | Pipeline track |
+|---|---|
+| **Hardened** (full-track AND a risk threshold — auth/payments/PII/upload/new external surface, state machine/concurrency, new entity or ≥6 files, or tagged) | Full **plus** threat model, expanded destructive + stress, hard mutation gate, adversarial review (`.claude/rules/spec-hardening.md`). Row: `full track [hardened]`. |
+| Behavior-changing (new feature, entity, state machine, concurrency, API surface) | **Full:** spec → clarify → `/allium:elicit` → impl → browser tests → `/tla` |
+| UI feature, single actor, no concurrency (CRUD, search/filter, linear workflow) | **Light:** spec → clarify → `/allium:elicit` → impl → browser tests (skip `/tla` unless state machine non-trivial) |
+| Non-behavior (refactor, doc, dependency bump, config, cosmetic, i18n, logging) | **Spec-only:** spec → clarify → impl. No `.allium`, no `/tla`. Browser tests if user-facing surface changes. |
+| Fix / hardening / security with no new entities AND no new state transitions | **Spec-only.** Express the constraint as a test, not an Allium invariant. |
+
+The interview and clarify run on **every** track. When the track is unclear, ask **once** with `AskUserQuestion`, then proceed. The every-5 integration checkpoint is a register row, not a track.
+
+### When the pipeline is NOT required
+
+Only: single-file typo/formatting/whitespace; renaming one local variable; single-line obvious bug fix with zero spec impact; comment-only doc changes inside one file; reverting one recent commit verbatim. Touching 2+ files, adding a function, modifying state, or changing user-visible behavior is **not trivial**. When skipping, say so in your first sentence ("This is a trivial typo fix — skipping the pipeline.").
+
+### How this rule fires
+
+1. **`UserPromptSubmit` reminders** — `scripts/feature-pipeline-detect.sh` + speckit-command hooks via `scripts/pipeline-trigger-match.sh` (non-blocking; test: `bash scripts/test-pipeline-hooks.sh`).
+2. **This rule file** — the source of truth.
+3. **`scripts/spec-interview-guard-hook.sh`** — hard block until `interview.md` has ≥ 15 answers.
+4. **`scripts/pipeline-state-guard-hook.sh`** — hard block until the active spec (`- [/]` or first `- [ ]` row) has `spec.md` with `## Clarifications`, `spec.allium` (full/light), `plan.md`, `tasks.md`. Markdown, config, `.claude/**`, `scripts/**`, `specs/**` stay editable; silent on template/scratch repos; fails open.
+
+### What this rule forbids
+
+- Editing production code for a multi-file feature without `/speckit-specify` first.
+- Skipping `/speckit-clarify`, the spec interview, `/allium:elicit` (full/light), or `/speckit-plan` + `/speckit-tasks`.
+- AUTO interview: inventing answers to genuinely-ambiguous questions, or skipping overflow on a large/advanced spec.
+- Happy-path-only browser tests — every implemented function, a destructive suite per interactive function sized to its input domain, unit + integration underneath; mutation kill rate proves it bites.
+- Declaring "done" without `/tla` (or stating spec-only and why).
+- Asking "should I start with /speckit-specify?" — just start.
+
+### When to stop
+
+Only for: (1) genuine ambiguity (`AskUserQuestion`); (2) a hard blocker outside your control; (3) Allium/TLA+ findings (`validation-followup.md`). Otherwise keep going — the pipeline is one task, not seven.
+
+---
+
+## The rule as it stood before spec 099
+
+Spec 099 shortened `.claude/rules/feature-pipeline.md` so the template's always-loaded rules fit 23,552 bytes and a synced project keeps room for its own CLAUDE.md (ighweld F168). Its full text on 2026-10-04 follows, word for word, headings demoted one level.
+
+## Feature pipeline rule (auto-trigger, end-to-end execution)
+
+The speckit + Allium + TLA+ pipeline is **not optional** for non-trivial work, on web and mobile alike. Long form (version history, why each phase exists, the full pre-081 text): `.claude/docs/feature-pipeline-rationale.md`.
+
+### The contract (BLOCKING)
+
+Every request that is not a trivial one-file fix goes through the pipeline. You need no permission to start: the user authorized it by giving you the work.
+
+```
+/speckit-specify → SPEC INTERVIEW → /speckit-clarify → /allium:elicit → /speckit-plan → /speckit-tasks → /speckit-analyze → /speckit-implement
+→ /speckit-converge (loop until it appends nothing) → /simplify → browser tests (functional + destructive) → /tla
+```
+
+- **Spec interview:** every spec, after specify, before clarify (`.claude/rules/spec-interview.md`).
+- **`/speckit-clarify`:** every track. The auto-pick hook accepts recommended answers. Going straight from `specify` to `plan` is forbidden.
+- **`/allium:elicit`:** full and light tracks only.
+- **`/speckit-analyze`:** between tasks and implement. Its hook applies every remediation and chains to implement.
+- **`/speckit-converge`:** after implement. If it appends anything, implement that and converge again. Skipped on spec-only.
+- **`/simplify`:** after converge, on the changed code, before tests. Skipped on spec-only.
+- **Native apps:** Maestro/Patrol/`integration_test` flows replace browser tests (`.claude/docs/testing-mobile.md`). Every phase and guard still applies.
+
+**The spec-kit 1.0 checklist stop is not a permission gate.** Never relay "Some checklists have unchecked items. Do you want to proceed…?" in any form. Judge the items yourself: tick what is satisfied, and record real gaps in the spec and `run-log.md` for the status summary. `scripts/speckit-extension-policy.sh` rewrites the stop out after every `specify init`.
+
+Use the hyphenated skills (`/speckit-specify` … `/speckit-converge`). `/speckit-taskstoissues` is not used. spec-kit is pinned in `scripts/speckit-version`; `bash scripts/speckit-sync.sh` brings it in line.
+
+The whole chain is **one task** (`.claude/rules/continuous-execution.md`). Allium and TLA+ findings get per-finding decisions (`.claude/rules/validation-followup.md`).
+
+### Triage — what to run
+
+| Spec shape | Track |
+|---|---|
+| Full-track spec that crosses a risk threshold (auth/payments/PII/upload/new external surface, state machine/concurrency, new entity or ≥6 files, or tagged) | **Full + hardened** (`.claude/rules/spec-hardening.md`) |
+| Behaviour-changing (new feature, entity, state machine, concurrency, API surface) | **Full:** … → `/allium:elicit` → … → browser tests → `/tla` |
+| UI feature, single actor, no concurrency | **Light:** as full, skip `/tla` unless the state is non-trivial |
+| Non-behaviour (refactor, docs, deps, config, cosmetic, i18n, logging), or a fix with no new entities or transitions | **Spec-only:** spec → interview → clarify → impl. No `.allium`, no `/tla` |
+
+When the track is unclear, ask **once** with `AskUserQuestion`, then proceed.
+
+### When the pipeline is NOT required
+
+A single-file typo, formatting or whitespace change; renaming one local variable; a one-line obvious bug fix with no spec impact; comment-only changes in one file; reverting one recent commit verbatim. Anything touching 2+ files, adding a function, changing state or changing user-visible behaviour is not trivial. When you skip, say so in your first sentence.
+
+### Enforcement
+
+`scripts/feature-pipeline-detect.sh` (reminder), `spec-interview-guard`, and `pipeline-state-guard`. The last two hard-block source edits until the active spec has `interview.md` (≥15 answers, plus confirmed acceptance cases on full/hardened specs), `spec.md` with `## Clarifications`, `spec.allium` (full/light), `plan.md` and `tasks.md`.
+
+### Forbidden
+
+Editing production code for a multi-file feature without `/speckit-specify`. Skipping clarify, the interview, `/allium:elicit` (full/light), or plan + tasks. Inventing answers to genuinely ambiguous questions. Happy-path-only tests. Declaring done without `/tla` (or saying it is spec-only and why). Asking "should I start with /speckit-specify?".
+
+### When to stop
+
+Only at a legitimate stop (`.claude/rules/continuous-execution.md` lists them). Otherwise keep going.

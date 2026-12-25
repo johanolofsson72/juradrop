@@ -67,11 +67,19 @@ or a desktop that stays awake. It is **opt-in and not the default**, and if you 
 `--if-due` so a night with no work costs a second instead of a full pass.
 
 Install it from a shell where dotnet, node and docker already work. Cron's own PATH has none of
-them, so the installer saves the current PATH to `~/.claude/nightly/<project>.path` and the job reads
+them, so the installer saves the current PATH to `~/.claude/nightly/<project>-<cksum of the root>.path` and the job reads
 it from there. Re-run the installer after you add a toolchain. Every run writes a
 `claude-nightly: start` line and a `claude-nightly: end exit=N` line to the log, so a run that
 failed can't be mistaken for one that never happened. Lines installed before row 065 have no PATH
 and fail every night; `--list` marks them `STALE`.
+
+The installed line passes `--unattended` (spec 082). In that mode the pass runs `.claude/.suite-command` and
+`scripts/run-mutation-gate.sh` only if their SHA-256 matches what you recorded with
+`bash scripts/project-maintenance.sh --trust`. Both are files in the repository. Without the pin, a commit that changed one
+of them would run at 02:30 with your credentials and nobody watching. An untrusted or changed command is skipped and reported,
+and the job stays due. The hashes live in `.git/claude-trusted-commands`, so they are never committed and never synced, and a
+fresh clone starts untrusted. `--trust` prints every command it records. Read them before you run it. Lines installed before
+082 have no `--unattended`, and `--list` marks them `STALE`.
 
 When a spec says "add a CI gate", the correct implementation is a local script, a Claude Code hook, or a step inside the existing deploy workflow's validation gate. Not a new workflow file. If a spec explicitly demands a new workflow, that is a register-rewrite conversation per `.claude/rules/spec-register.md`, not a silent `mkdir .github/workflows`.
 
@@ -124,3 +132,59 @@ Everything else stays forbidden: no push/PR-triggered build on every commit, no 
 - Before creating ANY file under `.github/workflows/`: count what is already there. If the new file is not the deploy workflow, stop and ask the user with `AskUserQuestion` — name this rule and the budget incident.
 - When touching an existing project that has workflow sprawl: do not delete anything silently. Report the inventory (file, trigger, estimated minutes) and let the user decide what dies.
 - When the wizard or sync runs on a project: this rule ships with the config, so every future session knows the policy without being told.
+
+---
+
+## The rule as it stood before spec 081
+
+Spec 081 shortened `.claude/rules/github-actions.md` to fit the 40 KB always-loaded budget. Its full text on
+2026-10-01 follows, word for word, headings demoted one level.
+
+## GitHub Actions rule (CI minimalism — budget protection)
+
+Actions minutes come from one shared 3000-min/month free tier; iskvalp burned it in four days with 17 workflows that re-ran checks already done locally. Long form (incident, caching YAML, due-state design, mobile details): `.claude/docs/github-actions-rationale.md` — read it before creating or editing anything under `.github/workflows/`.
+
+### The contract (BLOCKING)
+
+On a solo project (default, `.claude/rules/project-workflow.md`) `.github/workflows/` holds **at most two workflows**:
+
+1. **`deploy-[projectname].yml`** — deploy to the live4.se cluster, `workflow_dispatch` only with the `confirm_deploy: "deploy"` input, never on push. May start with a minimal build + unit-test gate.
+2. **(Optional) one minimal validation workflow** — only for a check that genuinely cannot run locally. If in doubt, it does not exist.
+
+Everything else runs locally. Before creating ANY file under `.github/workflows/`: count what exists; if the new file is not the deploy workflow, stop and ask with `AskUserQuestion`, naming this rule and the budget incident. On an existing sprawl: report the inventory (file, trigger, estimated minutes), delete nothing silently. A spec demanding a new workflow is a register-rewrite conversation (`.claude/rules/spec-register.md`); "add a CI gate" means a local script, a hook, or a step in the deploy workflow's gate.
+
+**Recurring work** runs via the project's due-state, not a scheduler: `scripts/maintenance-due.sh` records when each job last ran and presents what is due at SessionStart and in the per-spec status summary. `scripts/install-nightly-maintenance.sh` (`--at HH:MM`, `--list`, `--remove`) is opt-in only; if used, pass `--if-due`.
+
+**Allowed-workflow hygiene (mandatory):** `workflow_dispatch` + `confirm_deploy`; `concurrency` with `cancel-in-progress: true`; `timeout-minutes` on every job; only well-known actions. **Caching is BLOCKING:** shallow checkout; `actions/setup-dotnet` `cache: true` with a lock file (`dotnet restore --use-lock-file`); `actions/setup-node` `cache: 'npm'` (or pnpm/yarn); `docker/build-push-action` with `cache-from: type=gha` / `cache-to: type=gha,mode=max`; Dockerfile restores before copying source; no redundant `actions/cache` for what setup actions already cache. Missing cache config is a finding to fix in place.
+
+**Team + PRs=yes:** one push/PR-triggered build + unit-test workflow (with `paths` filters and concurrency cancellation) is acceptable; heavy checks stay forbidden without a recorded user decision. `.github/dependabot.yml` is allowed.
+
+**Mobile carve-out:** Expo → EAS Workflows (`.eas/workflows/`, no Actions minutes) preferred, else one `workflow_dispatch`-only `eas build`/`eas submit` workflow; Flutter → one `workflow_dispatch`-only build + fastlane workflow with `timeout-minutes`. Gate on `npx tsc --noEmit && npm test` / `flutter analyze && flutter test`. See `.claude/docs/deployment-mobile.md`.
+
+### What this rule forbids (as GitHub Actions workflows)
+
+CodeQL / code scanning; secret scanning (gitleaks, trufflehog) on push or schedule; mutation testing (Stryker); a11y / Lighthouse audits; per-spec or per-feature CI workflows; actionlint / workflow linting; OS/runtime matrix builds; **any `schedule:` (cron) trigger**; push-triggered test or build workflows; EAS/store builds on push; per-spec mobile workflows or scheduled rebuilds.
+
+---
+
+## The rule as it stood before spec 099
+
+Spec 099 shortened `.claude/rules/github-actions.md` so the template's always-loaded rules fit 23,552 bytes and a synced project keeps room for its own CLAUDE.md (ighweld F168). Its full text on 2026-10-04 follows, word for word, headings demoted one level.
+
+## GitHub Actions rule (CI minimalism — budget protection)
+
+Actions minutes come from one shared 3000-min/month free tier. iskvalp burned it in four days with 17 workflows that re-ran checks already done locally. Long form (the incident, caching YAML, mobile, the full pre-081 text): `.claude/docs/github-actions-rationale.md`. Read it before creating or editing anything under `.github/workflows/`.
+
+### The contract (BLOCKING)
+
+A solo project's `.github/workflows/` holds **at most two workflows**: `deploy-[projectname].yml` (`workflow_dispatch` only, with the `confirm_deploy: "deploy"` input, never on push), and at most one minimal validation workflow for a check that genuinely cannot run locally. Before creating any file there, count what exists. If it is not the deploy workflow, ask with `AskUserQuestion` and name this rule. Report an existing sprawl as an inventory; delete nothing silently. "Add a CI gate" means a local script, a hook, or a step in the deploy gate.
+
+Recurring work runs through `scripts/maintenance-due.sh`, not a scheduler (`install-nightly-maintenance.sh --if-due` is opt-in).
+
+**Hygiene for allowed workflows:** `workflow_dispatch` + `confirm_deploy`, `concurrency` with `cancel-in-progress`, `timeout-minutes` on every job, well-known actions only. **Caching is blocking:** setup-dotnet/setup-node caches with lock files, docker `cache-from/to: type=gha`, restore before copying source.
+
+Team + PRs: one push/PR build + unit-test workflow with `paths` filters is fine. Mobile: EAS Workflows or one `workflow_dispatch` build.
+
+### Forbidden as workflows
+
+CodeQL, secret scanning, Stryker, a11y/Lighthouse, per-spec workflows, actionlint, matrix builds, **any `schedule:` trigger**, push-triggered tests or builds, store builds on push.

@@ -72,7 +72,8 @@
 #   template-autosync.sh --template-dir   (print the local template clone this sync would use)
 #     --check         report drift and exit 0 without writing anything
 #     --dry-run       same as --check but also prints the file list it would write
-#     --force         sync even when the template SHA matches the stamp
+#     --force         sync even when the template SHA matches the stamp; also syncs from a
+#                     template clone with uncommitted changes (spec 082 R3)
 #     --no-commit     write files but leave them unstaged
 #     --ignore-in-progress
 #                     sync even while a rebase, merge or cherry-pick is in
@@ -103,6 +104,13 @@
 #   CLAUDE_PROJECT_DIR  the project to act on. Beats $PWD — a `cd` alone does NOT
 #                       choose the target, which is how a self-test came to sync
 #                       the real repository (spec 010, consultpilot H7bm).
+#   CLAUDE_TEMPLATE_PIN
+#                       optional, spec 082. A 40-hex template commit this project is held on.
+#                       A clean local clone at exactly that commit is used; anything else
+#                       fetches that commit's tarball. Not 40 hex: refused, nothing written.
+#   CLAUDE_TEMPLATE_ALLOW_DIRTY
+#                       optional, spec 082. 1 = sync from a template clone with uncommitted
+#                       changes (stamped -dirty-), as --force does. Unset: such a clone is refused.
 #   CLAUDE_TEMPLATE_SYNC_SANDBOX
 #                       optional. Declares the ONLY directory this run may write
 #                       inside. When set, the resolved project root is verified
@@ -121,8 +129,19 @@
 
 set -u
 
+# Frozen 2026-12-10: this template is superseded by pipeline v2 (github.com/johanolofsson72/pipeline).
+# Syncing stops here; migrate a project with pipeline's tools/migrate.sh instead.
+echo "template-autosync: the template is frozen and superseded by pipeline v2; nothing synced." >&2
+exit 0
+
 TEMPLATE_REPO_URL="https://github.com/johanolofsson72/Claude.git"
-TEMPLATE_TARBALL="https://codeload.github.com/johanolofsson72/Claude/tar.gz/refs/heads/main"
+# Spec 082 (F037). A BASE, completed with the exact 40-hex SHA the run resolved. It used to end in
+# refs/heads/main, which made the download a second read of a moving ref: ls-remote could name one
+# commit, the tarball carry another, and the stamp vouch for bytes it never described.
+TEMPLATE_TARBALL_BASE="https://codeload.github.com/johanolofsson72/Claude/tar.gz"
+# Spec 091 R3 (F079). codeload serves any commit in the template's fork network under the template's
+# URL, so a pin is proven to be on main before anything is downloaded. Fixed, never from the env.
+TEMPLATE_COMPARE_BASE="https://api.github.com/repos/johanolofsson72/Claude/compare"
 
 MODE_CHECK=0; MODE_DRYRUN=0; FORCE=0; DO_COMMIT=1; QUIET=0; MODE_ACCEPT=0; ACCEPT_PATHS=""
 MODE_IS_CORE=0; IS_CORE_PATH=""
@@ -223,13 +242,24 @@ lane-catchup.sh test-sync-prompt-core-parity.sh
 next-register-id.sh test-next-register-id.sh
 max-id-in-refs.sh test-max-id-in-refs.sh next-scenario-id.sh test-next-scenario-id.sh
 maintenance-due.sh test-maintenance-due.sh carve_audit.py maintenance_ledger.py test-maintenance-ledger.sh register_freeze.py finding_review.py
+workload-placement.sh workload-placement.tsv cloud-setup.sh cloud-maintenance.sh test-workload-placement.sh
+acceptance_cases.py acceptance-cases.sh test-acceptance-cases.sh
+context-budget.sh test-context-budget.sh
+quality_gates.py quality-gate-bench.sh quality-gate-pass.sh quality-gates.tsv test-quality-gates.sh
 validate-portability.sh portability_audit.py
+validate-hooks.sh hook_audit.py test-validate-hooks.sh
 finding.sh test-finding.sh
 skill-audit.sh test-pipeline-hooks.sh tlc-cleanup.sh test-tlc-cleanup.sh
 test-template-clone-refresh.sh test-sync-count-honesty.sh
 core-machinery-guard-hook.sh test-core-machinery-guard.sh
 core-owed-tick-guard-hook.sh test-core-owed-tick-guard.sh
 bash_write_targets.py bash-write-guard-hook.sh bash-write-detect-hook.sh test-bash-write-guard.sh
+guard-lib.sh guard-precheck.sh template-identity.sh test-template-identity.sh test-guard-lib.sh test-guard-fail-closed.sh test-guard-exit-codes.sh
+destructive-command-guard-hook.sh destructive_command.py shell_glob.py test-destructive-command-guard.sh
+sensitive-file-guard-hook.sh sensitive_paths.py test-sensitive-file-guard.sh
+trust-anchor-guard-hook.sh test-trust-anchor-guard.sh developer-answers-hook.sh test-developer-answers.sh
+settings-edit-guard-hook.sh settings_guard.py test-settings-edit-guard.sh
+test-guard-root-anchor.sh test-guard-canonical-paths.sh
 test-runtime-markers-ignored.sh
 validate-register-ids.sh test-register-ids.sh
 validate-no-sigpipe-assertions.sh test-no-sigpipe-assertions.sh
@@ -241,12 +271,13 @@ stryker_guard.py stryker-guard-hook.sh test-stryker-guard.sh
 sync-core-hooks.py sync-local-llm-hooks.py sync-graphify-wiring.py fix-hook-paths.py
 template-autosync.sh template-autosync-hook.sh
 template-sync-verify.sh template-sync-verify-hook.sh
-test-template-autosync-owed.sh test-template-autosync-stranded.sh test-template-autosync-eol.sh
-test-template-autosync-unlisted.sh test-template-autosync-arms.sh
+test-template-autosync-owed.sh test-template-autosync-stranded.sh test-template-autosync-eol.sh test-template-autosync-ships.sh
+test-template-autosync-unlisted.sh test-template-autosync-arms.sh test-template-autosync-supply-chain.sh
+test-maintenance-trust.sh test-lane-catchup.sh test-prune-agent-worktrees.sh test-local-llm-host.sh
 validate-sync-sandbox-declarations.sh test-validate-sync-sandbox-declarations.sh
 drive-sync.sh test-drive-sync.sh
 test-sync-prompt-bootstrap.sh
-hook-notice.sh hook-verdict.sh harness-state-gc.sh test-hook-channels.sh probe-live-deny.sh
+hook-notice.sh hook-verdict.sh harness-state-gc.sh test-harness-state-gc.sh test-hook-channels.sh probe-live-deny.sh
 run-verdict.sh test-run-verdict.sh test-template-sync-verify.sh
 allium-check-hook.sh test-allium-check-hook.sh allium-census.sh test-allium-census.sh
 speckit-sync.sh speckit-version test-speckit-sync.sh
@@ -255,7 +286,8 @@ skill-reachable.sh test-skill-reachable.sh
 core-gates.sh test-core-gates.sh
 register-bytes.sh test-register-bytes.sh
 harness-gitignore.sh test-harness-gitignore.sh
-validate-rule-citations.sh test-validate-rule-citations.sh"
+validate-rule-citations.sh test-validate-rule-citations.sh
+self-test-env.sh test-self-test-prologue.sh test-root-walk-terminates.sh test-template-autosync-sandbox-writes.sh"
 
 # Deliberately NOT shipped, and the reason differs by line. Without this list the [unlisted] block
 # (spec 007ca) reports twelve files at every session start in the template, forever — which is the
@@ -297,8 +329,8 @@ validate-rule-citations.sh test-validate-rule-citations.sh"
 # is the fix when the claim turns out to be wrong.
 TEMPLATE_ONLY_SCRIPTS="after-specify-hook.sh allium-hook.sh tla-hook.sh ui-design-hook.sh
 sqlite-nfs-safety-hook.sh test-coverage-hook.sh
-run-mutation-gate.sh
-update-template.sh verify-local-llm-hooks.sh
+run-mutation-gate.sh test-run-mutation-gate.sh
+update-template.sh test-update-template.sh verify-local-llm-hooks.sh
 bench-hooks.sh install-global-skills.sh test-install-global-skills.sh test-on-linux.sh
 test-doc-dotnet-playwright-apis.sh test-doc-secrets-guidance.sh"
 
@@ -345,7 +377,22 @@ if [ "$MODE_LIST_RULES"   -eq 1 ]; then printf '%s\n' $CORE_RULES;   exit 0; fi
 # are named: added when missing, and after that updated under the manifest like every other doc —
 # NOT CORE, so a local edit is reported and kept rather than overwritten, and no guard, --owed or
 # --accept-local arm has to learn a third class.
-RULE_DOCS="supply-chain.md carve-budget-rationale.md continuous-execution-rationale.md feature-pipeline-rationale.md github-actions-rationale.md lane-handoff-rationale.md project-workflow-rationale.md spec-hardening-rationale.md spec-interview-rationale.md spec-register-rationale.md validation-followup-rationale.md"
+# Spec 102 added the three mobile docs: CORE rules (tests.md, specs.md, feature-pipeline.md), their
+# rationale docs and this script cite them by name on every stack, and without them
+# validate-rule-citations reported 15 dangling citations in every web project. workload-placement.md
+# is cited by scripts/workload-placement.tsv, which ships since the same spec.
+# Spec 106 (F233) made the rule general: every template doc that a file every project receives
+# (a CORE rule or script, a RULE_DOC, a RULE_ADDS rule, a skill) cites by path is listed here, and
+# test-template-autosync-ships.sh fails on one that is not. The third line is that sweep: on
+# 2026-11-17, 6 of 47 synced projects lacked at least one of them.
+RULE_DOCS="supply-chain.md carve-budget-rationale.md continuous-execution-rationale.md feature-pipeline-rationale.md github-actions-rationale.md lane-handoff-rationale.md project-workflow-rationale.md spec-hardening-rationale.md spec-interview-rationale.md spec-register-rationale.md validation-followup-rationale.md
+testing-mobile.md spec-testing-checklist-mobile.md deployment-mobile.md workload-placement.md
+agents-templates.md conventions.md design-reference-library.md git.md project-template.md security.md skills.md stress-testing.md testing.md workflows.md"
+# Spec 106 (F233). Rules added when missing, then manifest-protected like a RULE_DOC. Other non-CORE
+# rules are stack rules (dotnet, frontend, sqlite, wordpress): a project removes them on purpose, and
+# a file every project receives names them without the path. design-references.md is cited by the
+# project-wizard skill and frontend.md, and is path-scoped to frontend files, so it is inert elsewhere.
+RULE_ADDS="design-references.md"
 
 is_core() {
   case "$2" in
@@ -529,7 +576,7 @@ $_f
 scripts/$_b"
     done
     _cands=$(printf '%s\n' "$_cands" | grep -v '^$')
-    [ -n "$_cands" ] || exit 0
+    [ -n "$_cands" ] || exit 0  # mutant-equivalent: subshell status, stdout empty either way; all 5 callers of unlisted_core_shaped read only stdout
 
     # ONE grep over every CORE file, not one per (candidate, file) pair. The obvious nesting is
     # 13 candidates x 86 CORE files = ~1100 subprocesses, measured at 3.2 s — thirteen times this
@@ -667,7 +714,7 @@ scripts/$_b"
 # It names paths and their referrers and stops. The referrer is not decoration: it is what lets a
 # reader dismiss a false positive in one look instead of going and reading the script.
 report_unlisted() {
-  [ -n "$1" ] || return 0
+  [ -n "$1" ] || return 0  # mutant-equivalent[return 0]: all four callers run it bare, followed by more statements or exit 0; the -n and || sites are armed (M54-M55, spec 109)
   tell "[unlisted] script(s) under scripts/ that the list which ships them does not name:"
   printf '%s\n' "$1" | while IFS="$(printf '\t')" read -r _p _r; do
     [ -n "$_p" ] && tell "$(printf '             %-44s %s' "$_p" "$_r")"
@@ -715,9 +762,10 @@ fi
 # ---------------------------------------------------------------- project root
 DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 PROJECT_ROOT=""
+case "$DIR" in /*) ;; *) _walk_abs=$(CDPATH='' cd -P -- "$DIR" 2>/dev/null && pwd -P) && DIR=$_walk_abs || DIR="$PWD/$DIR" ;; esac   # spec 084 (F015): relative never reaches /
 while [ "$DIR" != "/" ] && [ -n "$DIR" ]; do
-  if [ -d "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
-  DIR=$(dirname "$DIR")
+  if [ -e "$DIR/.git" ]; then PROJECT_ROOT="$DIR"; break; fi
+  _walk_up=$(dirname "$DIR"); [ "$_walk_up" = "$DIR" ] && break; DIR=$_walk_up
 done
 [ -n "$PROJECT_ROOT" ] || { say "[skip] not inside a git repository"; exit 0; }
 
@@ -802,7 +850,58 @@ if [ "${CLAUDE_TEMPLATE_SYNC_SANDBOX+set}" = set ]; then
   # run started from a pre-commit gate would stage and commit into the repository that fired the
   # hook, with the root check satisfied. A declared run has no business inheriting them.
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  # Spec 084 (R3). `git status` refreshes the index it reads, and a declared run asks it of a
+  # template clone that may sit outside the sandbox. Optional locks off: read, never rewrite.
+  GIT_OPTIONAL_LOCKS=0; export GIT_OPTIONAL_LOCKS
 fi
+
+# Spec 084 (F013). Both answer "is this inside the sandbox the run declared?" and are only asked
+# when one was declared, so _sbx is set and usable. Anything that cannot be resolved is OUTSIDE:
+# the interlock fails closed, and these are part of it.
+_inside_sandbox() {  # <path> [<base for a relative path>]
+  case "$1" in /*) _is_p="$1" ;; *) _is_p="${2:-$PWD}/$1" ;; esac
+  _is_p=$(_phys "$_is_p")
+  [ -n "$_is_p" ] && _within "$_is_p" "$_sbx"
+}
+# R2. Every URL a push would use, after git applied pushurl, insteadOf and pushInsteadOf. Local
+# means a path or a hostless file:/// URL; a `%` (git decodes it, this does not), a `::` transport
+# and an scp-like host:path (a colon before the first slash) are outside without further thought.
+_push_inside_sandbox() {
+  _pis_urls=$(git -C "$PROJECT_ROOT" remote get-url --push --all origin 2>/dev/null </dev/null) || return 1
+  [ -n "$_pis_urls" ] || return 1
+  while IFS= read -r _pis_u; do
+    case "$_pis_u" in
+      *%*|*::*) return 1 ;;
+      file:///*) _pis_u="${_pis_u#file://}" ;;
+      file:*) return 1 ;;
+      /*) : ;;
+      *:*) case "${_pis_u%%:*}" in */*) : ;; *) return 1 ;; esac ;;
+    esac
+    _inside_sandbox "$_pis_u" "$PROJECT_ROOT" || return 1
+    # Where git LANDS, not what the URL says (adversarial review, 084): the local transport tries
+    # <path>/.git, <path>, <path>.git/.git and <path>.git, and follows a .git FILE. So the path must
+    # itself be the repository git enters first — its git dir is <path> or <path>/.git, physically —
+    # and the objects it writes (the common dir) must be inside too. An empty directory beside an
+    # outside `<path>.git`, or a gitfile pointing out, fails here.
+    case "$_pis_u" in /*) : ;; *) _pis_u="$PROJECT_ROOT/$_pis_u" ;; esac
+    _pis_p=$(_phys "$_pis_u")
+    _pis_g=$(git -C "$_pis_p" rev-parse --absolute-git-dir 2>/dev/null </dev/null) || return 1
+    _pis_g=$(_phys "$_pis_g")
+    [ "$_pis_g" = "$_pis_p" ] || [ "$_pis_g" = "$_pis_p/.git" ] || return 1
+    _pis_c=$(git -C "$_pis_p" rev-parse --git-common-dir 2>/dev/null </dev/null) || return 1
+    _inside_sandbox "$_pis_c" "$_pis_p" || return 1
+  done <<PUSHURLS
+$_pis_urls
+PUSHURLS
+  return 0
+}
+# R3. A fetch and a fast-forward write the clone's git common dir, which a worktree or a .git file
+# can put somewhere other than the clone, so both are judged.
+_clone_inside_sandbox() {  # <clone>
+  _inside_sandbox "$1" || return 1
+  _cis_g=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null </dev/null) || return 0   # not a repo: nothing to refresh  # mutant-equivalent[return 0]: unreachable — refresh_local_template returns before this when the clone is not a repo (rev-parse --git-dir), and a repo answers --git-common-dir (spec 109)
+  _inside_sandbox "$_cis_g" "$1"
+}
 
 [ -d "$PROJECT_ROOT/.claude" ] || { say "[skip] no .claude/ — not a Claude Code project"; exit 0; }
 
@@ -819,14 +918,16 @@ STAMP="$PROJECT_ROOT/.claude/.template-sync"
 # never reassigned — so there is still no reader in between and still no behaviour in the move.
 STAMP_REL=".claude/.template-sync"
 
-# Never sync the template onto itself. Identify it by remote URL — file markers
-# are useless here because the sync copies scripts/sync-prompt.md and friends
-# into every project, so every synced project looks like the template.
-ORIGIN=$(git -C "$PROJECT_ROOT" remote get-url origin 2>/dev/null)
+# Never sync the template onto itself. Identify it by its history, not its remote URL (spec 091 R1,
+# F097): file markers are useless because the sync copies scripts/sync-prompt.md and friends into
+# every project, and origin is one `git remote set-url` away. template-identity.sh has the reasoning.
+# A missing library reads as a project, which is what every repository but one is.
+IDENTITY=project
+if . "$(dirname -- "$0")/template-identity.sh" 2>/dev/null; then
+  IDENTITY=$(template_identity "$PROJECT_ROOT")
+fi
 IS_TEMPLATE=0
-case "$ORIGIN" in
-  *johanolofsson72/Claude.git|*johanolofsson72/Claude|*:johanolofsson72/Claude*) IS_TEMPLATE=1 ;;
-esac
+[ "$IDENTITY" = template ] && IS_TEMPLATE=1
 
 # ------------------------------------------------------------ --unlisted (spec 007ca)
 # The machine-readable half of the block above: findings on stdout, one per line, and nothing else.
@@ -860,6 +961,16 @@ if [ "$IS_TEMPLATE" -eq 1 ]; then
   # a sync here to sync anything — the hook fires at every session start and this is where it lands —
   # so a finding that is not rendered on this path is rendered nowhere.
   report_unlisted "$(unlisted_core_shaped template "$PROJECT_ROOT")"
+  exit 0
+fi
+# Spec 091 R1. Origin names the template and HEAD's history is not the template's: a project whose
+# origin was pointed at the template, or a shallow clone of the template. Syncing is wrong for the
+# second and skipping silently is wrong for the first, so nothing is written and a human decides.
+# --owed is the exception: it reads only the project's own manifest, and core-owed-tick-guard fails
+# OPEN on "cannot answer", so an impostor answers it as the project it is.
+if [ "$IDENTITY" = impostor ] && [ "$MODE_OWED" -eq 0 ]; then
+  warn "[warn] origin names the template but HEAD's history is not the template's — not syncing"
+  warn "       (a project whose origin was changed, or a shallow clone of the template; check git remote -v)"
   exit 0
 fi
 
@@ -898,6 +1009,27 @@ operation_in_progress() {
 # ------------------------------------------------------------- template source
 # Preference: explicit env var → local clone → GitHub tarball (David's path).
 TEMPLATE_DIR=""
+
+# Spec 082. A full commit id, and only that: a tag or a branch can be moved by whoever can push,
+# and a short SHA can collide. Lower case is the caller's job (git prints lower case).
+is_full_sha() {
+  case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 40 ]
+}
+
+# Spec 082 R2 (F037). Read once here and validated in front of the resolution below: an unreadable
+# pin must not quietly mean "track main", the one thing a project that set it asked not to do.
+TEMPLATE_PIN=""
+if [ -n "${CLAUDE_TEMPLATE_PIN:-}" ]; then
+  TEMPLATE_PIN=$(printf '%s' "$CLAUDE_TEMPLATE_PIN" | tr 'A-F' 'a-f')
+fi
+
+# Spec 082 R3. --force already meant "the author asked for this sync"; it carries the dirty override
+# too, so there is one flag to remember rather than two.
+ALLOW_DIRTY=0
+{ [ "$FORCE" -eq 1 ] || [ "${CLAUDE_TEMPLATE_ALLOW_DIRTY:-}" = "1" ]; } && ALLOW_DIRTY=1
+DIRTY_REFUSED=""
+UNREADABLE_CLONE=""
 TEMPLATE_SHA=""
 TEMPLATE_TMP=""
 
@@ -934,10 +1066,19 @@ EOL_STAGE=""
 refresh_local_template() {
   _c="$1"
   git -C "$_c" rev-parse --git-dir >/dev/null 2>&1 || return 0
-  case "$(git -C "$_c" remote get-url origin 2>/dev/null)" in
-    *johanolofsson72/Claude.git|*johanolofsson72/Claude|*:johanolofsson72/Claude*) ;;
-    *) return 0 ;;   # a different repo parked at that path: not ours to fetch
-  esac
+  # Anchored (spec 091 R1): evil-johanolofsson72/Claude parked at that path is not ours to fetch.
+  # Only the URL is asked: this decides whether to fetch a clone, not whether it is the template.
+  if ! command -v template_url_matches >/dev/null 2>&1 \
+     || ! template_url_matches "$(git -C "$_c" config --local --get remote.origin.url 2>/dev/null)"; then
+    return 0   # a different repo parked at that path (or no library to tell): not ours to fetch
+  fi
+  # Spec 084 (R3, developer O3). A run that declared a sandbox uses a clone outside it read-only.
+  # Asked here, at the last step before the first write, so the note appears only when a fetch
+  # was actually withheld and a declared run is otherwise byte-identical to an undeclared one.
+  if [ "${CLAUDE_TEMPLATE_SYNC_SANDBOX+set}" = set ] && ! _clone_inside_sandbox "$_c"; then
+    warn "[note] template clone at $_c is outside the declared sandbox — used as-is, not fetched or fast-forwarded"
+    return 0
+  fi
 
   # Bounded, because this runs from SessionStart. A fetch that hangs on a dead
   # network must not become the session's startup cost.
@@ -958,7 +1099,7 @@ refresh_local_template() {
   git -C "$_c" merge-base --is-ancestor "$_up" "$_head" 2>/dev/null && _ahead=1
 
   if [ "$_behind" -eq 1 ]; then
-    if [ -n "$(git -C "$_c" status --porcelain 2>/dev/null | head -1)" ]; then
+    if [ -n "$(git -C "$_c" status --porcelain 2>/dev/null | sed -n 1p)" ]; then
       # Dirty AND behind: the uncommitted work is deliberate (the -dirty- SHA below
       # exists for exactly that case), so it wins -- but say the source is stale,
       # because that is the part nobody would otherwise notice.
@@ -1091,9 +1232,15 @@ stage_committed_bytes() {
   _c="$1"; _paths="$2"
   [ -n "$_paths" ] || return 0
   _stage=$(mktemp -d 2>/dev/null || mktemp -d -t claude-eol) || return 0
-  if printf '%s\n' "$_paths" | tr '\n' '\0' \
-     | xargs -0 git -C "$_c" -c core.autocrlf=false -c core.eol=lf \
-             checkout-index -f --prefix="$_stage/" -- >/dev/null 2>&1; then
+  # --ignore-skip-worktree-bits (spec 091 R4): without it checkout-index skips exactly the
+  # skip-worktree paths it was asked for. A git too old for the flag (< 2.35) gets the plain call, and
+  # stage_clone_divergence refuses the clone if a flagged path is then missing from the stage.
+  _ci() {
+    printf '%s\n' "$_paths" | tr '\n' '\0' \
+      | xargs -0 git -C "$_c" -c core.autocrlf=false -c core.eol=lf -c core.fsmonitor=false \
+              checkout-index -f "$@" --prefix="$_stage/" -- >/dev/null 2>&1
+  }
+  if _ci --ignore-skip-worktree-bits || _ci; then
     EOL_STAGE="$_stage"
   else
     rm -rf "$_stage"
@@ -1126,12 +1273,132 @@ report_eol_divergence() {
   warn "      Fix the clone with: git -C $_c add --renormalize ."
 }
 
+# Spec 091 R3 (F079). pin_on_main PIN: exit 0 when GitHub's compare API says main is ahead of (or
+# identical to) PIN with PIN as merge base, else 1 with PIN_WHY set. (A local clone answers from its own
+# origin/main in resolve_local_template, with no fetch; R2 keeps the agent off refs/remotes/*.) A fork commit answers diverged; no network, a rate limit or no python3 is no
+# proof, and an unproven pin syncs nothing.
+PIN_WHY=""
+pin_on_main() {
+  _pin="$1"
+  command -v curl >/dev/null 2>&1 || { PIN_WHY="no curl"; return 1; }
+  command -v python3 >/dev/null 2>&1 || { PIN_WHY="no python3 to read GitHub's answer"; return 1; }
+  _cmp=$(mktemp 2>/dev/null || mktemp -t claude-pin) || { PIN_WHY="no temp file"; return 1; }
+  _code=$(curl -q --proto =https --proto-redir =https -sS --max-time 30 --max-filesize 2097152 \
+            -H 'Accept: application/vnd.github+json' -o "$_cmp" -w '%{http_code}' \
+            "$TEMPLATE_COMPARE_BASE/$_pin...main?per_page=1" 2>/dev/null </dev/null) || _code="none"
+  PIN_WHY=$(python3 - "$_cmp" "$_pin" "$_code" <<'PINPY' 2>/dev/null
+import json, sys
+path, pin, code = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except Exception:
+    print("GitHub answered HTTP %s with no readable JSON" % code); sys.exit(0)
+if not isinstance(d, dict):
+    print("GitHub's answer is not an object"); sys.exit(0)
+st, mb = d.get("status"), d.get("merge_base_commit")
+sha = mb.get("sha") if isinstance(mb, dict) else None
+if isinstance(st, str) and st in ("ahead", "identical") and isinstance(sha, str) and sha.lower() == pin:
+    print("ok"); sys.exit(0)
+if isinstance(st, str):
+    print("GitHub compares it to main as %s" % st[:20]); sys.exit(0)
+msg = d.get("message")
+print("HTTP %s: %s" % (code, msg[:80] if isinstance(msg, str) else "no status"))
+PINPY
+)
+  rm -f "$_cmp"
+  [ "$PIN_WHY" = ok ] && return 0
+  [ -n "$PIN_WHY" ] || PIN_WHY="GitHub's answer could not be read"
+  return 1
+}
+
+# Spec 091 R4 (F079). Paths `git status` calls clean while the bytes on disk are not the index's:
+# skip-worktree (S, s) and assume-unchanged (a lower-case tag). One ls-files, fsmonitor off so the clone
+# cannot run a program to answer. Newline-delimited, like EOL_DIVERGED, which they join.
+flagged_paths() {
+  git -C "$1" -c core.fsmonitor=false -c core.quotePath=false ls-files -v 2>/dev/null </dev/null \
+    | awk '{ t = substr($0, 1, 1) } t == "S" || (t ~ /[a-z]/) { print substr($0, 3) }'
+}
+report_flagged() {
+  [ -n "$2" ] || return 0
+  warn "[warn] template clone at $1 marks $(printf '%s\n' "$2" | grep -c .) path(s) skip-worktree or assume-unchanged,"
+  warn "       so git status hides their bytes. Syncing their committed bytes instead:"
+  printf '%s\n' "$2" | while IFS= read -r _p; do [ -n "$_p" ] && warn "      $_p"; done
+}
+# Reports EOL_DIVERGED, adds the flagged paths, de-duplicated, then stages them from the index.
+stage_clone_divergence() {
+  [ -n "$EOL_DIVERGED" ] && report_eol_divergence "$1" "$EOL_DIVERGED"
+  _fl=$(flagged_paths "$1")
+  report_flagged "$1" "$_fl"
+  if [ -n "$_fl" ]; then
+    EOL_DIVERGED=$(printf '%s\n%s\n' "$EOL_DIVERGED" "$_fl" | awk 'NF && !seen[$0]++')
+  fi
+  if [ -n "$EOL_DIVERGED" ]; then
+    stage_committed_bytes "$1" "$EOL_DIVERGED"
+  fi
+  # A flagged path that did not reach the stage would be copied from the worktree, which is the bytes
+  # this exists to keep out. Refused like a dirty clone: nothing is synced from it.
+  if [ -n "$_fl" ]; then
+    printf '%s\n' "$_fl" | while IFS= read -r _p; do
+      [ -z "$_p" ] || [ -f "$EOL_STAGE/$_p" ] || exit 1
+    done || return 1
+  fi
+  return 0
+}
+
 resolve_local_template() {
   # A here-doc, not a pipe: the loop assigns TEMPLATE_DIR and returns, and a pipe would run it in
   # a subshell and lose both. Line-wise, so a home directory with a space in it survives.
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     if [ -f "$cand/scripts/sync-prompt.md" ] && [ -d "$cand/.claude/rules" ]; then
+      # Spec 082 R2. A pinned project takes the clone only when it IS the pinned commit and clean;
+      # it is never fetched or fast-forwarded on the pin's behalf. Anything else goes to the remote
+      # tarball of the pin, so "pinned bytes" has one source to audit.
+      if [ -n "$TEMPLATE_PIN" ]; then
+        # 091 adversarial B7: a fork cloned to a candidate path has the pin on ITS main, so the clone
+        # must also name the template as origin; anything else goes to the compare API.
+        if [ "$(git -C "$cand" rev-parse HEAD 2>/dev/null </dev/null)" = "$TEMPLATE_PIN" ] \
+           && command -v template_url_matches >/dev/null 2>&1 \
+           && template_url_matches "$(git -C "$cand" config --local --get remote.origin.url 2>/dev/null </dev/null)" \
+           && [ -z "$(git -C "$cand" status --porcelain 2>/dev/null </dev/null)" ] \
+           && git -C "$cand" -c core.fsmonitor=false merge-base --is-ancestor \
+                "$TEMPLATE_PIN" refs/remotes/origin/main 2>/dev/null </dev/null; then
+          TEMPLATE_DIR="$cand"
+          TEMPLATE_SHA=$(printf '%s' "$TEMPLATE_PIN" | cut -c1-12)
+          EOL_DIVERGED=$(eol_divergent_paths "$cand" "")
+          stage_clone_divergence "$cand" || { DIRTY_REFUSED="$cand"; return 3; }
+          return 0
+        fi
+        warn "[pin] template clone at $cand is not a clean checkout of CLAUDE_TEMPLATE_PIN on its main — fetching the pinned commit instead"
+        return 1
+      fi
+      # Spec 106 R1 (F196). A git that cannot run here (billing 2026-10-05: an x86 git first on PATH
+      # on an arm64 Mac without Rosetta) makes the dirty test below print nothing, so the clone read
+      # as clean, and the stamp became `local-unknown`, a SHA nobody read. Asked first, because the
+      # dirty test cannot tell "clean" from "git said nothing". A directory with no .git keeps the
+      # documented "use it as-is" fallback (refresh_local_template); only a clone git cannot read is
+      # passed over. The walk goes on (a stale CLAUDE_TEMPLATE_DIR must not hide a good ~/repos/Claude),
+      # and the run refuses only when no candidate resolves (106 review #3).
+      _isclone=0; { [ -e "$cand/.git" ] || [ -L "$cand/.git" ]; } && _isclone=1
+      if [ "$_isclone" -eq 1 ] && ! git -C "$cand" rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1 </dev/null; then
+        [ -n "$UNREADABLE_CLONE" ] || UNREADABLE_CLONE="$cand"
+        continue
+      fi
+      # Spec 082 R3 (F037). Uncommitted content has no SHA that describes it, and this run would
+      # commit it and push it into the project. Asked BEFORE the refresh, so a refused run neither
+      # fetches nor prints the refresh's "syncing from the working tree as-is".
+      # A status that FAILS is not a clean one (106 review #2: a corrupt or locked index, a
+      # safe.directory refusal, all leave HEAD readable).
+      if [ "$ALLOW_DIRTY" -eq 0 ]; then
+        if ! _pre=$(git -C "$cand" status --porcelain 2>/dev/null </dev/null) && [ "$_isclone" -eq 1 ]; then
+          [ -n "$UNREADABLE_CLONE" ] || UNREADABLE_CLONE="$cand"
+          continue
+        fi
+        if [ -n "$_pre" ]; then
+          DIRTY_REFUSED="$cand"
+          return 3
+        fi
+      fi
       refresh_local_template "$cand" </dev/null   # stdin is the candidate list; keep git off it
       TEMPLATE_DIR="$cand"
       TEMPLATE_SHA=$(git -C "$cand" rev-parse --short=12 HEAD 2>/dev/null || echo "local-unknown")
@@ -1142,7 +1409,10 @@ resolve_local_template() {
       # subtraction inside eol_divergent_paths. The `| head -1` it used to carry was an efficiency
       # that stopped being available the moment a second consumer needed the whole list — and the
       # alternative, a second call, is the added cost spec 007bi's success criteria cap at one process.
-      _st=$(git -C "$cand" status --porcelain 2>/dev/null)
+      if ! _st=$(git -C "$cand" status --porcelain 2>/dev/null </dev/null) && [ "$_isclone" -eq 1 ]; then
+        UNREADABLE_CLONE="$cand"
+        return 5
+      fi
       if [ -n "$_st" ]; then
         TEMPLATE_SHA="$TEMPLATE_SHA-dirty-$(date -u '+%Y%m%d%H%M%S')"
       fi
@@ -1150,30 +1420,57 @@ resolve_local_template() {
       # the copied bytes ARE the bytes this SHA describes, so annotating it would be the opposite of
       # honest. -dirty- keeps meaning what it has always meant — uncommitted CONTENT.
       EOL_DIVERGED=$(eol_divergent_paths "$cand" "$_st")
-      if [ -n "$EOL_DIVERGED" ]; then
-        stage_committed_bytes "$cand" "$EOL_DIVERGED"
-        report_eol_divergence "$cand" "$EOL_DIVERGED"
-      fi
+      stage_clone_divergence "$cand" || { DIRTY_REFUSED="$cand"; return 3; }
       return 0
     fi
   done <<CANDIDATES
 $(template_candidates)
 CANDIDATES
+  [ -n "$UNREADABLE_CLONE" ] && return 5
   return 1
 }
 
 resolve_remote_template() {
   command -v curl >/dev/null 2>&1 || return 1
-  TEMPLATE_SHA=$(git ls-remote "$TEMPLATE_REPO_URL" main 2>/dev/null | cut -c1-12)
-  [ -n "$TEMPLATE_SHA" ] || return 1
+  # Spec 082 R1/R2. The full SHA is what the download is named by; the 12-char prefix stays the
+  # stamp's spelling, as it always was.
+  if [ -n "$TEMPLATE_PIN" ]; then
+    _full="$TEMPLATE_PIN"
+  else
+    _full=$(git ls-remote "$TEMPLATE_REPO_URL" main 2>/dev/null </dev/null | cut -f1 | sed -n 1p | tr 'A-F' 'a-f')
+    [ -n "$_full" ] || return 1
+    if ! is_full_sha "$_full"; then
+      warn "[warn] ls-remote answered '$(printf '%s' "$_full" | cut -c1-48)' for main — not a 40-hex SHA, nothing downloaded"
+      return 1
+    fi
+  fi
+  TEMPLATE_SHA=$(printf '%s' "$_full" | cut -c1-12)
   # Only pay for the download when the SHA actually moved.
-  STAMP_SHA=$(sed -n 's/^sha=//p' "$PROJECT_ROOT/.claude/.template-sync" 2>/dev/null | head -1)
+  STAMP_SHA=$(sed -n 's/^sha=//p' "$PROJECT_ROOT/.claude/.template-sync" 2>/dev/null | sed -n 1p)
   if [ "$TEMPLATE_SHA" = "$STAMP_SHA" ] && [ "$FORCE" -eq 0 ]; then
     return 2   # up to date, no download needed
   fi
-  TEMPLATE_TMP=$(mktemp -d 2>/dev/null || mktemp -d -t claude-template)
-  curl -fsSL --max-time 60 "$TEMPLATE_TARBALL" 2>/dev/null | tar -xz -C "$TEMPLATE_TMP" 2>/dev/null || return 1
-  TEMPLATE_DIR=$(find "$TEMPLATE_TMP" -maxdepth 1 -type d -name 'Claude-*' | head -1)
+  if [ -n "$TEMPLATE_PIN" ] && ! pin_on_main "$TEMPLATE_PIN"; then
+    warn "[pin] cannot show CLAUDE_TEMPLATE_PIN $TEMPLATE_SHA is on the template's main ($PIN_WHY) — not synced"
+    return 4
+  fi
+  TEMPLATE_TMP=$(mktemp -d 2>/dev/null || mktemp -d -t claude-template) || return 1   # H8: an empty value made the target /template.tar.gz
+  # Spec 082 (H2 adversarial finding 16). To a file first, never piped into tar: the bytes are checked
+  # before anything is extracted. --proto keeps a redirect from downgrading to http.
+  _tgz="$TEMPLATE_TMP/template.tar.gz"
+  curl --proto =https --proto-redir =https -fsSL --max-time 60 -o "$_tgz" \
+    "$TEMPLATE_TARBALL_BASE/$_full" 2>/dev/null || return 1
+  # A GitHub archive carries its commit in the pax global header, and `git get-tar-commit-id` reads it.
+  # The URL already names the SHA; this proves the bytes are that commit, not whatever answered the URL.
+  _got=$(gzip -dc "$_tgz" 2>/dev/null | git get-tar-commit-id 2>/dev/null)
+  if [ "$_got" != "$_full" ]; then
+    warn "[warn] the template tarball says it is commit '${_got:-none}', not $_full — nothing synced"
+    return 1
+  fi
+  mkdir -p "$TEMPLATE_TMP/x" || return 1
+  tar -xzf "$_tgz" --no-same-owner -C "$TEMPLATE_TMP/x" 2>/dev/null || return 1
+  rm -f "$_tgz"
+  TEMPLATE_DIR=$(find "$TEMPLATE_TMP/x" -maxdepth 1 -type d -name 'Claude-*' | sed -n 1p)
   [ -n "$TEMPLATE_DIR" ] && [ -d "$TEMPLATE_DIR/.claude/rules" ]
 }
 
@@ -1542,7 +1839,13 @@ report_tracked() {
   fi
   _hg=$(harness_gitignore_script)
   [ -n "$_hg" ] || return 0
-  _tr=$(bash "$_hg" --tracked "$PROJECT_ROOT" 2>/dev/null)
+  # Spec 106 R1 (F196 (2)). Exit 4 is "could not list", which an empty answer used to look like.
+  # On exit 4 stdout is the reason, not a list.
+  _tr=$(bash "$_hg" --tracked "$PROJECT_ROOT" 2>/dev/null); _trc=$?
+  if [ "$_trc" -eq 4 ]; then
+    tell "[tracked] the committed machine-local paths could not be listed: ${_tr#harness-gitignore: }"
+    return 0   # mutant-equivalent: every caller runs report_tracked as a bare statement and exits 0 after it
+  fi
   [ -n "$_tr" ] || return 0
   _n=$(printf '%s\n' "$_tr" | grep -c .)
   tell "[tracked] $_n path(s) the harness writes machine-local are committed in this repository:"
@@ -1605,10 +1908,39 @@ report_speckit_pin() {
   return 0
 }
 
-if ! resolve_local_template; then
+# Spec 082 R2. Refused before any resolution: a pin nobody can read must not fall through to main.
+if [ -n "$TEMPLATE_PIN" ] && ! is_full_sha "$TEMPLATE_PIN"; then
+  warn "[warn] CLAUDE_TEMPLATE_PIN='$(printf '%s' "$CLAUDE_TEMPLATE_PIN" | cut -c1-48)' is not a 40-hex commit SHA — not synced."
+  warn "       A tag, branch or short SHA can move or collide. Set the full SHA, or unset it to track main."
+  [ "$MODE_ACCEPT" -eq 1 ] && exit 1
+  exit 0
+fi
+
+resolve_local_template; LOCAL_RC=$?
+if [ "$LOCAL_RC" -eq 3 ]; then
+  # Spec 082 R3 (F037). Fails open like every other non-sync — exit 0, nothing written — because
+  # this runs at SessionStart; it is a refusal, not an error.
+  warn "[warn] template clone at $DIRTY_REFUSED has uncommitted changes — not synced."
+  warn "       Commit or stash them, or sync the work in progress on purpose with --force"
+  warn "       or CLAUDE_TEMPLATE_ALLOW_DIRTY=1 (stamped -dirty-)."
+  [ "$MODE_ACCEPT" -eq 1 ] && exit 1
+  exit 0
+fi
+if [ "$LOCAL_RC" -eq 5 ]; then
+  # Spec 106 R1 (F196, developer Q20). Refused like a dirty clone: nothing written, exit 0 at
+  # SessionStart. The remote path needs git as well, and this project could not commit the result.
+  warn "[warn] git could not read the template clone at $UNREADABLE_CLONE — not synced."
+  warn "       git on PATH: $(command -v git 2>/dev/null || echo 'none'). A binary for another"
+  warn "       architecture first on PATH does this. Nothing was stamped, so the next run tries again."
+  [ "$MODE_ACCEPT" -eq 1 ] && exit 1
+  exit 0
+fi
+if [ "$LOCAL_RC" -ne 0 ]; then
   resolve_remote_template
   RC=$?
   if [ "$RC" -eq 2 ]; then say "[ok] already at template $TEMPLATE_SHA"; report_speckit_pin; report_tracked; exit 0; fi
+  # Spec 091 R3: the pin was not proven to be on main; the warning is printed, nothing is written.
+  if [ "$RC" -eq 4 ]; then [ "$MODE_ACCEPT" -eq 1 ] && exit 1; exit 0; fi
   if [ "$RC" -ne 0 ]; then
     # A sync that cannot reach the template does nothing and says so quietly; it runs
     # from a SessionStart hook and must never make offline look like breakage. An
@@ -1625,7 +1957,33 @@ if ! resolve_local_template; then
   fi
 fi
 
-STAMP_SHA=$(sed -n 's/^sha=//p' "$STAMP" 2>/dev/null | head -1)
+# Spec 082 (H2 adversarial finding 7). copy_file's per-file `[ -L ]` skip only sees the leaf: a
+# symlinked DIRECTORY under .claude/skills (or a symlinked .claude itself) is walked by the copy loops'
+# `cd … && find . -type f`, and every file behind it, ~/.ssh or /proc/self included, arrives as an
+# ordinary file. The template tracks no symlinks at all (verified 2026-10-01), so any symlink in the
+# synced roots is either an accident or an attack, and neither should reach six projects. Refused
+# whole, before the stamp comparison, so no path past this point needs to reason about links. The
+# per-file skip in copy_file stays as defence in depth.
+template_tree_symlinks() {
+  for _root in "$TEMPLATE_DIR/.claude" "$TEMPLATE_DIR/scripts"; do
+    if [ -L "$_root" ]; then printf '%s\n' "${_root#"$TEMPLATE_DIR"/}"; continue; fi
+    [ -d "$_root" ] || continue
+    # .claude/worktrees holds agent checkouts (node_modules/.bin links and all) that no copy loop
+    # reads; scanning them would refuse every sync on the author's machine for a link nobody ships.
+    find "$_root" \( -name .git -o -path "$TEMPLATE_DIR/.claude/worktrees" \) -prune -o -type l -print 2>/dev/null \
+      | sed "s#^$TEMPLATE_DIR/##"
+  done
+}
+TREE_LINKS=$(template_tree_symlinks | sed -n 1,5p)
+if [ -n "$TREE_LINKS" ]; then
+  warn "[warn] the template at $TEMPLATE_DIR has symlinks in the synced tree — not synced:"
+  printf '%s\n' "$TREE_LINKS" | while IFS= read -r _l; do warn "       $_l"; done
+  warn "       A link would copy whatever it points at into this project. Remove it from the template."
+  [ "$MODE_ACCEPT" -eq 1 ] && exit 1
+  exit 0
+fi
+
+STAMP_SHA=$(sed -n 's/^sha=//p' "$STAMP" 2>/dev/null | sed -n 1p)
 if [ "$TEMPLATE_SHA" = "$STAMP_SHA" ] && [ "$FORCE" -eq 0 ]; then
   say "[ok] already at template $TEMPLATE_SHA"
   report_speckit_pin
@@ -1710,7 +2068,7 @@ matches_template_history() {
 # testing=mobile means .claude/docs/testing.md holds the MOBILE content under
 # the canonical name. Stamping the web doc over it is the documented failure
 # that left a Flutter app reading "browser back mid-flow" instructions.
-STACK=$(sed -n 's/^testing=//p' "$PROJECT_ROOT/.claude/.sync-stack" 2>/dev/null | head -1)
+STACK=$(sed -n 's/^testing=//p' "$PROJECT_ROOT/.claude/.sync-stack" 2>/dev/null | sed -n 1p)
 [ -n "$STACK" ] || STACK="unknown"
 
 # ------------------------------------------------------- --accept-local (spec 007af)
@@ -1939,6 +2297,9 @@ atomic_copy() {
 }
 
 # copy_file <template-abs> <project-rel> <class> [<template-rel>]
+# in_words <word> <list…>: is <word> one of the (word-split) list? No subshell and no grep: it is asked
+# for every file a project lacks, on every sync (spec 106).
+in_words() { _w="$1"; shift; for _x in "$@"; do [ "$_x" = "$_w" ] && return 0; done; return 1; }
 copy_file() {
   SRC="$1"; REL="$2"; CLASS="$3"; SRCREL="${4:-$2}"
   DEST="$PROJECT_ROOT/$REL"
@@ -1962,6 +2323,15 @@ $EOL_DIVERGED
 $SRCREL
 "*) [ -n "$EOL_STAGE" ] && [ -f "$EOL_STAGE/$SRCREL" ] && SRC="$EOL_STAGE/$SRCREL" ;;
   esac
+
+  # Spec 082 R4 (F045). `[ -f ]` in every copy loop follows a symlink, and so would cp: a link in
+  # the template tree to ~/.ssh/id_ed25519 would land its target in the project and be pushed.
+  # Skipped outright, inside the tree or not — the template ships no symlinks, and one rule with
+  # no resolution logic is cheaper to trust than a containment check.
+  if [ -L "$SRC" ]; then
+    warn "[skip] $SRCREL is a symlink in the template — not followed (spec 082)"
+    return 0
+  fi
 
   SRC_HASH=$(sha_of "$SRC")
 
@@ -2049,18 +2419,26 @@ $SRCREL
     # predates the skill. Skills are add-if-missing yet manifest-protected on
     # update (they are not in the CORE set), so a customized skill is still safe.
     is_core "$BASE" "$CLASS" || [ "$CLASS" = "skills" ] \
-      || { [ "$CLASS" = "docs" ] && grep -qx "$BASE" <<< "$(printf '%s\n' $RULE_DOCS)"; } || return 0
+      || { [ "$CLASS" = "docs" ] && in_words "$BASE" $RULE_DOCS; } \
+      || { [ "$CLASS" = "rules" ] && in_words "$BASE" $RULE_ADDS; } || return 0   # mutant-equivalent: copy_file is always a bare statement; its status is read nowhere
     [ "$MODE_CHECK" -eq 1 ] || { mkdir -p "$(dirname "$DEST")"; atomic_copy "$SRC" "$DEST"; }
     ADDED="$ADDED $REL"
   fi
   printf '%s  %s\n' "$SRC_HASH" "$REL" >> "$NEW_MANIFEST"
 }
 
-# speckit-version is data, not code, and the only CORE file under scripts/ without a .sh or .py
-# suffix — so it is named here rather than widening the glob to everything in scripts/ (spec 073).
-for f in "$TEMPLATE_DIR"/scripts/*.sh "$TEMPLATE_DIR"/scripts/*.py "$TEMPLATE_DIR"/scripts/speckit-version; do
+for f in "$TEMPLATE_DIR"/scripts/*.sh "$TEMPLATE_DIR"/scripts/*.py; do
   [ -f "$f" ] || continue
   copy_file "$f" "scripts/$(basename "$f")" scripts
+done
+# Data files (speckit-version, quality-gates.tsv, workload-placement.tsv) ship by their CORE_SCRIPTS
+# name, not by a wider glob over scripts/ (spec 073). Spec 102: this loop named speckit-version
+# alone, so the two .tsv files CORE_SCRIPTS lists reached no project and their readers ran without
+# them. Naming a data file in CORE_SCRIPTS is now the whole act of shipping it.
+for n in $CORE_SCRIPTS; do
+  case "$n" in *.sh|*.py) continue ;; esac
+  [ -f "$TEMPLATE_DIR/scripts/$n" ] || continue
+  copy_file "$TEMPLATE_DIR/scripts/$n" "scripts/$n" scripts
 done
 
 for f in "$TEMPLATE_DIR"/.claude/rules/*.md; do
@@ -2116,7 +2494,17 @@ done
 # One process for the whole list, over stdin: this runs unattended at SessionStart, and one
 # subprocess per file would be 41 of them per sync with nobody to pay for it.
 if [ -d "$TEMPLATE_DIR/.claude/skills" ]; then
-  SKILL_FILES=$(cd "$TEMPLATE_DIR/.claude/skills" && find . -type f 2>/dev/null | sed 's#^\./##')
+  # Spec 091 R4 (F079): from a clone, only what the commit tracks, as regular files (modes 100644 and
+  # 100755: never a symlink or a gitlink); an ignored file under .claude/skills/ is not shipped. A
+  # tarball has no .git and keeps the find.
+  if [ -e "$TEMPLATE_DIR/.git" ]; then
+    SKILL_FILES=$(git -C "$TEMPLATE_DIR" -c core.fsmonitor=false -c core.quotePath=false \
+                    ls-files -s -- .claude/skills 2>/dev/null </dev/null \
+                  | awk -F '\t' '{ split($1, m, " ") } m[1] == "100644" || m[1] == "100755" { print $2 }' \
+                  | sed 's#^\.claude/skills/##')
+  else
+    SKILL_FILES=$(cd "$TEMPLATE_DIR/.claude/skills" && find . -type f 2>/dev/null | sed 's#^\./##')
+  fi
   SKILL_PATHS=$(printf '%s\n' "$SKILL_FILES" | grep -v '^$' | sed 's#^#.claude/skills/#')
 
   SKILL_IGNORED=$(
@@ -2146,10 +2534,9 @@ for f in "$TEMPLATE_DIR"/.claude/docs/*.md; do
     # Mobile/hybrid: the canonical names carry mobile content — never overwrite
     # them with the browser versions.
     mobile:testing.md|mobile:spec-testing-checklist.md) continue ;;
-    mobile:testing-mobile.md)                copy_file "$f" ".claude/docs/testing.md" docs ".claude/docs/testing-mobile.md"; continue ;;
-    mobile:spec-testing-checklist-mobile.md) copy_file "$f" ".claude/docs/spec-testing-checklist.md" docs ".claude/docs/spec-testing-checklist-mobile.md"; continue ;;
-    # Web: no mobile docs.
-    web:testing-mobile.md|web:spec-testing-checklist-mobile.md|web:deployment-mobile.md) continue ;;
+    # The mobile docs also land under their own names, on every stack (RULE_DOCS, spec 102).
+    mobile:testing-mobile.md)                copy_file "$f" ".claude/docs/testing.md" docs ".claude/docs/testing-mobile.md" ;;
+    mobile:spec-testing-checklist-mobile.md) copy_file "$f" ".claude/docs/spec-testing-checklist.md" docs ".claude/docs/spec-testing-checklist-mobile.md" ;;
   esac
   copy_file "$f" ".claude/docs/$B" docs
 done
@@ -2651,7 +3038,7 @@ if [ -f "$PROJECT_ROOT/scripts/speckit-extension-policy.sh" ]; then
   # anchor — spec-kit reworded the prompt and the STOP may be live — and that goes through `tell`,
   # which --quiet cannot silence, because the SessionStart wrapper runs this with --quiet.
   POL_ALL=$(bash "$PROJECT_ROOT/scripts/speckit-extension-policy.sh" --repo "$PROJECT_ROOT" 2>&1); POL_RC=$?
-  POL=$(printf '%s\n' "$POL_ALL" | grep -v 'FAIL' | head -1)
+  POL=$(printf '%s\n' "$POL_ALL" | grep -v 'FAIL' | sed -n 1p)
   [ -n "$POL" ] && say "[speckit] $POL"
   # Record only what the policy actually wrote, and only paths that exist. `git add -- $WROTE`
   # stages nothing when one path is missing, and a spec-kit 1.0 project has no .registry at all —
@@ -2665,6 +3052,9 @@ if [ -f "$PROJECT_ROOT/scripts/speckit-extension-policy.sh" ]; then
   esac
   case "$POL_ALL" in *"neutralized specify"*)
     [ -f "$PROJECT_ROOT/.claude/skills/speckit-specify/SKILL.md" ] && record_write .claude/skills/speckit-specify/SKILL.md ;;
+  esac
+  case "$POL_ALL" in *"neutralized spec-template"*)
+    [ -f "$PROJECT_ROOT/.specify/templates/spec-template.md" ] && record_write .specify/templates/spec-template.md ;;
   esac
   case "$POL_ALL" in *"disable-model-invocation on"*)
     for _sk in "$PROJECT_ROOT"/.claude/skills/speckit-git-*/SKILL.md; do
@@ -3211,7 +3601,11 @@ Locally-modified files skipped: $N_SKIP. CLAUDE.md and project-specific settings
       SYNC_COMMIT="$SHORT"
       BRANCH=$(git -C "$PROJECT_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null)
       if git -C "$PROJECT_ROOT" rev-parse --abbrev-ref "@{upstream}" >/dev/null 2>&1; then
-        if git -C "$PROJECT_ROOT" push -q origin "$BRANCH" 2>/dev/null; then
+        # Spec 084 (R2, F013a). A declared run keeps its commit at home unless every push URL of
+        # origin is inside the sandbox. No URL in the note: an https URL can carry a token.
+        if [ "${CLAUDE_TEMPLATE_SYNC_SANDBOX+set}" = set ] && ! _push_inside_sandbox; then
+          COMMIT_NOTE="$COMMIT_NOTE, not pushed — origin is outside the declared sandbox"
+        elif git -C "$PROJECT_ROOT" push -q origin "$BRANCH" 2>/dev/null; then
           COMMIT_NOTE="$COMMIT_NOTE, pushed to $BRANCH"
           SYNC_PUSHED=yes
         else
@@ -3602,7 +3996,7 @@ if [ -n "$SYNC_COMMIT" ]; then
   fi
 fi
 
-if [ "$RECONCILED" -eq 1 ] && [ -n "$STAGED_NUMSTAT" ] && [ -n "$REVERT_RANGE" ]; then
+if [ "$RECONCILED" -eq 1 ] && [ -n "$STAGED_NUMSTAT" ] && [ -n "$REVERT_RANGE" ]; then  # mutant-equivalent[&&]: either &&->|| only differs when STAGED_NUMSTAT is empty (it is set non-empty only in recount_staged, which also sets RECONCILED=1), and an empty STAGED_NUMSTAT yields no candidate, so REVERTED stays empty and nothing is said; the -eq/-n sites stay in the gate and arms M47-M49 kill them (spec 100, 109)
   REVERTED=""
   # Stage 1. Field 3 is the path; a rename renders `old => new` there and is dropped by the
   # basename split below rather than being asked about, which is correct — the sync does not

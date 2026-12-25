@@ -97,6 +97,12 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from shell_glob import sed_args, sed_script_kind   # sed's own rules (spec 095 R9)
+except ImportError:                                    # copied alone: every sed word stays a target
+    sed_args = None
+
 # A shell word: double-quoted, single-quoted, or bare. The bare form deliberately
 # stops at the metacharacters that end a word, so `>f;ls` yields "f" and not "f;ls".
 QUOTED = r"""(?:"([^"]+)"|'([^']+)'|([^\s;|&<>()]+))"""
@@ -131,6 +137,31 @@ def _pick(match: re.Match, base: int) -> str | None:
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
+def heredocs(lines: list[str]) -> list[tuple[int, int, list[int]]]:
+    """Every heredoc in *lines*: (opening line index, match start, body line indices).
+
+    A line can open more than one (``cat <<A >a <<B``, or two commands joined by ``;``), and
+    bash reads their bodies one after the other, each up to its own terminator. Taking only
+    the first left the second body to be read as commands (F052). The body indices include
+    the terminator line; an unterminated body runs to the end, as bash reads it.
+    """
+    found: list[tuple[int, int, list[int]]] = []
+    i = 0
+    while i < len(lines):
+        opening = i
+        i += 1
+        for m in HEREDOC.finditer(lines[opening]):
+            body: list[int] = []
+            while i < len(lines) and lines[i].strip() != m.group(2):
+                body.append(i)
+                i += 1
+            if i < len(lines):  # the terminator line
+                body.append(i)
+                i += 1
+            found.append((opening, m.start(), body))
+    return found
+
+
 def blank_heredoc_bodies(cmd: str) -> str:
     """Blank heredoc BODIES, keeping the opening line.
 
@@ -141,25 +172,14 @@ def blank_heredoc_bodies(cmd: str) -> str:
 
     BLANKED, NOT REMOVED (row 058): every target carries its offset in the
     command so it can be resolved against the ``cd`` in force at that point, and
-    dropping lines would shift every offset after them.
+    dropping lines would shift every offset after them. stryker_guard.py imports
+    this too, so there is one heredoc reader (F052).
     """
     lines = cmd.split("\n")
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        m = HEREDOC.search(line)
-        i += 1
-        if m:
-            term = m.group(2)
-            while i < len(lines) and lines[i].strip() != term:
-                out.append(" " * len(lines[i]))
-                i += 1
-            if i < len(lines):  # the terminator line too
-                out.append(" " * len(lines[i]))
-                i += 1
-    return "\n".join(out)
+    for _, _, body in heredocs(lines):
+        for j in body:
+            lines[j] = " " * len(lines[j])
+    return "\n".join(lines)
 
 
 def _split_unquoted(text: str) -> list[tuple[str, int]]:
@@ -297,22 +317,12 @@ def opaque_regions(cmd: str) -> list[tuple[str, int]]:
     starts = [0]
     for ln in lines[:-1]:
         starts.append(starts[-1] + len(ln) + 1)
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        line_at = starts[i]
-        m = HEREDOC.search(line)
-        i += 1
-        if not m:
-            continue
-        term = m.group(2)
-        body: list[str] = []
-        while i < len(lines) and lines[i].strip() != term:
-            body.append(lines[i])
-            i += 1
-        i += 1  # the terminator line
-        if _names_interpreter(line):
-            regions.append(("\n".join(body), line_at + m.start()))
+    for opening, at, body in heredocs(lines):
+        if _names_interpreter(lines[opening]):
+            text = [lines[j] for j in body]
+            if body and lines[body[-1]].strip() == HEREDOC.match(lines[opening], at).group(2):
+                text = text[:-1]  # the terminator is not program text
+            regions.append(("\n".join(text), starts[opening] + at))
 
     for seg, start in _split_unquoted(blank_heredoc_bodies(cmd)):
         words = re.findall(r"[^\s]+", seg)
@@ -377,12 +387,19 @@ def extract(cmd: str) -> list[tuple[str, int]]:
     text = blank_heredoc_bodies(cmd)
     targets: list[tuple[str, int]] = []
 
-    # (a) redirection. The negative lookbehind keeps file-descriptor work out:
-    #     2>&1, 1>&2 and &> are not writes to a file called "1".
-    for m in re.finditer(r"(?<![0-9&])>{1,2}\s*" + QUOTED, text):
+    # (a) redirection, every spelling bash accepts: an optional fd or `&` before
+    #     the operator (`1>`, `&>`, `exec 3>`), `>|` and `>&` after it, and the
+    #     read-write `<>`. Only fd DUPLICATION is not a write: `2>&1`, `>&2` and
+    #     `3>&-` name a descriptor, not a file called "1" (H3: the old lookbehind
+    #     dropped `1>`, `&>`, `>&`, `>|` and `exec 3>` along with `2>&1`).
+    for m in re.finditer(r"(?<![0-9&<>])(?:[0-9]+|&)?(?:<>|>{1,2}[|&]?)\s*" + QUOTED, text):
         t = _pick(m, 1)
-        if t and not t.startswith("&"):
-            targets.append((t, m.start()))
+        if not t or t.startswith("&"):
+            continue
+        op = text[m.start():m.end() - len(t)].rstrip().rstrip("\"'")
+        if op.endswith("&") and re.fullmatch(r"[0-9]+-?|-", t):
+            continue
+        targets.append((t, m.start()))
 
     segments = [(m.group(0), m.start()) for m in re.finditer(r"[^;&|\n]+", text)]
 
@@ -392,15 +409,34 @@ def extract(cmd: str) -> list[tuple[str, int]]:
     #     segment: the script word (`s/x/y/`) survives here but is dropped
     #     downstream, because it has no source-code extension and so every guard
     #     allows it.
+    #     Spec 095 R9 (F145): the script word is dropped when shell_glob can read it as s, y and
+    #     print commands with no w, W or e: `sed -i '' 's#\.git/config#x#' f` named .git/config as a
+    #     target. Any other script, a -f file, or text the parser cannot read keeps today's behaviour.
+    #     `--in-pl` is GNU's --in-place too (any unambiguous prefix, threat model 095).
     for seg, start in segments:
         if not re.search(r"\bsed\b", seg):
             continue
-        if not re.search(r"\s-i\b|\s--in-place\b|\s-[a-hj-zA-Z]*i[a-zA-Z]*\b", seg):
-            continue
+        # A w or W command writes whether or not -i is given: `sed -n 'w <file>' x` (095 adversarial #9).
         for m in re.finditer(QUOTED, seg):
-            t = _pick(m, 1)
-            if t and not t.startswith("-") and t != "sed":
+            t = _pick(m, 1) or ""
+            if re.search(r"\s", t) or t[:1].isdigit() or t[:1] in "/$":
+                for w_file in re.findall(r"(?:^|[\s;}/0-9$!])[wW][ \t]*([^\s;}][^\n;}]*)", t):
+                    targets.append((w_file.strip(), start))
+        if not re.search(r"\s-i\b|\s--in?(-(p(l(a(ce?)?)?)?)?)?(?![\w-])|\s--in-place\b|\s-[a-hj-zA-Z]*[iI][a-zA-Z]*\b", seg):
+            continue
+        words = [w for w in (_pick(m, 1) for m in re.finditer(QUOTED, seg)) if w is not None]
+        pure = set()
+        if "sed" in words and sed_args is not None:
+            _ip, scripts, _files = sed_args(words[words.index("sed") + 1:])
+            if scripts is not None:
+                pure = {s for s in scripts if sed_script_kind(s)}
+        for t in words:
+            if t and not t.startswith("-") and t != "sed" and t not in pure:
                 targets.append((t, start))
+                # A w or W command, or s///w, writes the file named after it: `s/a/b/w .git/config`
+                # as one word named no .git component. Over-matching only adds harmless targets.
+                for w_file in re.findall(r"(?:^|[\s;}/0-9$!])[wW][ \t]*([^\s;}][^\n;}]*)", t):
+                    targets.append((w_file.strip(), start))
 
     # (c) tee [-a] FILE...
     for m in re.finditer(r"\btee\b((?:\s+-\w+)*)((?:\s+" + QUOTED + r")+)", text):
@@ -409,16 +445,114 @@ def extract(cmd: str) -> list[tuple[str, int]]:
             if t and not t.startswith("-"):
                 targets.append((t, m.start()))
 
-    # (d) cp / mv — the destination is the last operand of the segment.
-    for seg, start in segments:
-        if not re.match(r"\s*(sudo\s+)?(cp|mv)\b", seg):
+    # (d) cp / mv — the destination is the last operand of the segment. When it is a directory the
+    #     files land at <dir>/<basename of each source>; combined() adds those (spec 083), because
+    #     only it knows the working directory to ask the filesystem in.
+    for _name, _flags, srcs, dst, start in copies(cmd):
+        targets.append((dst, start))
+
+    # (e) ln — a link is a write to what it points at (spec 083, adversarial review #11): after
+    #     `ln -s ../src/App.cs docs/x.txt`, a Write to docs/x.txt changes App.cs, and the guards that
+    #     judge by extension or by name only ever see x.txt. So the TARGET is the write target here,
+    #     resolved against the link's directory as the kernel resolves a relative link.
+    for m in re.finditer(r"[^;&|\n]+", text):
+        seg, start = m.group(0), m.start()
+        words = [w for w in (_pick(x, 1) for x in re.finditer(QUOTED, seg)) if w]
+        while words and words[0] in ("sudo", "command", "env", "nohup", "time"):
+            words = words[1:]
+        if not words or os.path.basename(words[0].lstrip("\\")) != "ln":
             continue
-        ops = [_pick(m, 1) for m in re.finditer(QUOTED, seg)]
-        ops = [o for o in ops if o and not o.startswith("-")]
-        if len(ops) >= 3:  # ["cp", src, ..., dst]
-            targets.append((ops[-1], start))
+        ops = [w for w in words[1:] if not w.startswith("-")]
+        if len(ops) < 2:
+            continue
+        link = ops[-1]
+        for tgt in ops[:-1]:
+            if os.path.isabs(tgt):
+                targets.append((tgt, start))
+            else:
+                link_dir = link if link.endswith("/") else (os.path.dirname(link) or ".")
+                targets.append((os.path.join(link_dir, tgt), start))
+        targets.append((link, start))
 
     return targets
+
+
+def copies(cmd: str) -> list[tuple[str, list[str], list[str], str, int]]:
+    """Every cp/mv segment as (command, flags, sources, destination, offset). Spec 083, R7."""
+    text = blank_heredoc_bodies(cmd)
+    out = []
+    for m in re.finditer(r"[^;&|\n]+", text):
+        seg, start = m.group(0), m.start()
+        words = [_pick(w, 1) for w in re.finditer(QUOTED, seg)]
+        words = [w for w in words if w]
+        # The command word through the wrappers that only run another command, and a path or a
+        # backslash in front of it: /bin/cp, \cp, command cp, env FOO=1 cp (adversarial review #12).
+        while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])
+                         or words[0] in ("sudo", "command", "env", "nohup", "time", "exec", "builtin")):
+            words = words[1:]
+        if not words:
+            continue
+        name = os.path.basename(words[0].lstrip("\\"))
+        if name not in ("cp", "mv"):
+            continue
+        rest = words[1:]
+        target_dir = None
+        flags, ops, k = [], [], 0
+        while k < len(rest):
+            w = rest[k]
+            if w in ("-t", "--target-directory") and k + 1 < len(rest):
+                target_dir = rest[k + 1]; flags.append(w); k += 2; continue
+            if w.startswith("--target-directory="):
+                target_dir = w.split("=", 1)[1]; flags.append(w); k += 1; continue
+            (flags if w.startswith("-") else ops).append(w)
+            k += 1
+        if target_dir is not None and ops:
+            out.append((name, flags, ops, target_dir.rstrip("/") + "/", start))
+        elif len(ops) >= 2:
+            out.append((name, flags, ops[:-1], ops[-1], start))
+    return out
+
+
+def copy_pairs(cmd: str, cwd_at) -> tuple[list[tuple[str, int]], list[tuple[str, str]]]:
+    """(extra write targets, byte-provable pairs) for the cp/mv segments of cmd. Spec 083, R7.
+
+    Extra targets: a destination that is a directory (ends in / or exists as one) receives each
+    source under its basename, so `cp x/spec_active.py scripts/` is asked about scripts/spec_active.py
+    and not about scripts/ — which no guard owns, and which let the write through.
+
+    Pairs: a `cp` with exactly one source that is a regular file and no recursive or archive flag.
+    Only for those can the bytes the write leaves be read before it happens. Everything else stays a
+    path-only question, and the CORE guard's every-doubt-denies answer applies to it unchanged.
+    """
+    extra: list[tuple[str, int]] = []
+    pairs: list[tuple[str, str]] = []
+    text_once = blank_heredoc_bodies(cmd).strip()
+    for name, flags, srcs, dst, start in copies(cmd):
+        base = cwd_at(start)
+        if base is None or dst.startswith("$") or "$(" in dst or dst.startswith("`"):
+            continue
+        dst_abs = dst if os.path.isabs(dst) else os.path.normpath(os.path.join(base, dst))
+        is_dir = dst.endswith("/") or os.path.isdir(dst_abs)
+        landed = []
+        for s in srcs:
+            if s.startswith("$") or "$(" in s or s.startswith("`"):
+                continue
+            target = os.path.join(dst_abs, os.path.basename(s.rstrip("/"))) if is_dir else dst_abs
+            landed.append(target)
+            if is_dir:
+                extra.append((target, start))
+        # Bytes only for a command that is this cp and nothing else (adversarial review #1/#2): a
+        # second write to the same path (`cp … x && echo evil >> x`) or a write to the source before
+        # the copy (`printf evil > src; cp src x`) would otherwise borrow the template's verdict.
+        # Flags are an allowlist: -s and -l make links, -t and --parents move the destination.
+        harmless = all(re.match(r"^-[fpvin]+$", f) for f in flags)
+        alone = len(re.findall(r"[^;&|\n]+", text_once)) == 1 and not re.search(r"[<>`]|\$\(", text_once)
+        if name == "cp" and len(srcs) == 1 and len(landed) == 1 and harmless and alone:
+            s = srcs[0]
+            s_abs = s if os.path.isabs(s) else os.path.normpath(os.path.join(base, s))
+            if os.path.isfile(s_abs) and not os.path.islink(s_abs) and os.access(s_abs, os.R_OK):
+                pairs.append((s_abs, landed[0]))
+    return extra, pairs
 
 
 def absolutize(targets: list[tuple[str, int]], cwd_at) -> list[str]:
@@ -485,11 +619,18 @@ def combined(cmd: str, cwd: str) -> int:
     caller still asks the guards about the extracted targets first.
     """
     cwd_at = cwd_resolver(blank_heredoc_bodies(cmd), cwd)
-    targets = absolutize(extract(cmd), cwd_at)
+    extra, pairs = copy_pairs(cmd, cwd_at)
+    targets = absolutize(extract(cmd) + extra, cwd_at)
     print("@@ extract")
     _emit(targets, False)
     print("@@ extract-all")
     _emit(targets, True)
+    # Spec 083, R7: "<source>\t<destination>" for a cp whose bytes are known before it runs. A path
+    # cannot hold a tab here only by convention, so a line with more than one tab is not emitted.
+    print("@@ copy")
+    for s, d in pairs:
+        if "\t" not in s and "\t" not in d and "\n" not in s and "\n" not in d:
+            print(f"{s}\t{d}")
     try:
         opaque = absolutize(opaque_paths(cmd), cwd_at)
     except Exception:  # noqa: BLE001 — mirrors the old separate process failing

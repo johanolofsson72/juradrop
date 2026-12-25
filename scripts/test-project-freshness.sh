@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # Self-test for scripts/project-freshness.sh — the deps walk and its filters (spec 007bj).
 #
 # Travels with the script into every project, for the same reason test-detect-verify-command.sh
@@ -233,6 +234,51 @@ OUT=$(run "$P")
 expect_contains "it is still skipped for want of a lockfile" "No lockfile" "$OUT"
 expect_absent   "…and is not claimed to be a workspaces member" "npm workspaces member" "$OUT"
 
+# Spec 085 R3: the workspaces-root test is three conditions joined by && (a package.json, a
+# lockfile or shrinkwrap, a "workspaces" key). Each arm below drops exactly one of them, so a
+# root that fails any one condition must not cover its members.
+printf '\n  -- C10 085-AC-3 a workspaces root needs all three: package.json, a lockfile, "workspaces"\n'
+P=$(mkrepo ws-nolock)
+printf '{ "name": "web-root", "version": "1.0.0", "workspaces": ["packages/*"] }\n' > "$P/package.json"
+mkpkg "$P/packages/ui/package.json" ui
+OUT=$(PATH="$NPM_STUB_DIR:$PATH" run "$P")
+expect_absent   "085-AC-3 a workspaces root with no lockfile covers nothing" "npm workspaces member" "$OUT"
+expect_contains "085-AC-3 …so the member is still a lockfile skip" "No lockfile" "$OUT"
+P=$(mkrepo ws-shrinkwrap)
+printf '{ "name": "web-root", "version": "1.0.0", "workspaces": ["packages/*"] }\n' > "$P/package.json"
+printf '{ "name": "web-root", "lockfileVersion": 3 }\n' > "$P/npm-shrinkwrap.json"
+mkpkg "$P/packages/ui/package.json" ui
+OUT=$(PATH="$NPM_STUB_DIR:$PATH" run "$P")
+expect_contains "085-AC-3 npm-shrinkwrap.json alone makes a workspaces root" "npm workspaces member" "$OUT"
+P=$(mkrepo ws-noworkspaces)
+mkpkg "$P/package.json" app
+printf '{ "name": "app", "lockfileVersion": 3, "packages": {} }\n' > "$P/package-lock.json"
+mkpkg "$P/tools/gen/package.json" gen
+OUT=$(PATH="$NPM_STUB_DIR:$PATH" run "$P")
+expect_absent   "085-AC-3 a lockfile root without \"workspaces\" covers nothing" "npm workspaces member" "$OUT"
+expect_contains "085-AC-3 …so the nested package is still a lockfile skip" "No lockfile" "$OUT"
+
+# Spec 085 R3: npm audit's exit code decides the verdict, and --fix decides the remedy.
+printf '\n  -- C10 085-AC-3 npm audit exit 0 is clean, non-zero is a finding; --fix runs the forced fix\n'
+P=$(mkrepo audit-rc)
+mkpkg "$P/package.json" app
+printf '{ "name": "app", "lockfileVersion": 3, "packages": {} }\n' > "$P/package-lock.json"
+OUT=$(PATH="$NPM_STUB_DIR:$PATH" run "$P")
+expect_contains "085-AC-3 npm audit exit 0 is [OK]" "[OK] No advisories for" "$OUT"
+expect_absent   "085-AC-3 …and not a finding" "[FINDING] Vulnerabilities reported" "$OUT"
+NPM_VULN_DIR="$TMP/npm-stub-vuln"; mkstub "$NPM_VULN_DIR/npm" '3 vulnerabilities (1 low, 2 high)' 1
+OUT=$(PATH="$NPM_VULN_DIR:$PATH" run "$P")
+expect_contains "085-AC-3 npm audit exit 1 is a finding" "[FINDING] Vulnerabilities reported" "$OUT"
+expect_contains "085-AC-3 …the summary carries npm's own count" "3 vulnerabilities (1 low, 2 high)" "$OUT"
+expect_contains "085-AC-3 …without --fix it is report-first" "[NEXT] Report-first: nothing was changed" "$OUT"
+expect_absent   "085-AC-3 …and never runs the forced fix" "[FIX] Running" "$OUT"
+expect_absent   "085-AC-3 …npm was not asked to fix" "audit fix" "$(cat "$NPM_VULN_DIR/npm.calls" 2>/dev/null)"
+OUT=$( cd "$P" && PATH="$NPM_VULN_DIR:$PATH" FRESHNESS_OSV_SCANNER="$OSV_UNDER_TEST" \
+    FRESHNESS_DOTNET="$DOTNET_UNDER_TEST" bash "$FRESH" --deps --fix --no-install 2>&1 )
+expect_contains "085-AC-3 --fix runs the forced fix" "[FIX] Running 'npm audit fix --force'" "$OUT"
+expect_contains "085-AC-3 …npm received audit fix --force" "audit fix --force" "$(cat "$NPM_VULN_DIR/npm.calls" 2>/dev/null)"
+expect_absent   "085-AC-3 …and does not also print the report-first advice" "[NEXT] Report-first" "$OUT"
+
 # ---------------------------------------------- C11 — osv-scanner absent: loud skip, not clean
 printf '\n  -- C11 osv-scanner missing is a loud one-line skip, and the summary repeats it\n'
 P=$(mkrepo noosv)
@@ -436,6 +482,40 @@ runk() {
 }
 keyscan() { OUT=$(runk "$@"); ALL_KEY_OUT="$ALL_KEY_OUT
 $OUT"; }
+# bounded_keyscan <seconds> <dir>: keyscan under a bound of the suite's own (spec 092 R6). Every
+# fixture with a .secret-shapes-allow goes through it, because the reader of that file is the loop a
+# mutant can make endless (`|| [ -z "$ka_line" ]`); unbounded, the hang would fall to the mutation
+# runner's timeout instead of failing a case. timeout/gtimeout when present, else a sleep+kill
+# watchdog. After one bound has fired the rest are not re-run (BOUND_HIT), so a loop costs one bound.
+BOUND_HIT=0
+bounded_keyscan() {   # -> OUT (ending in EXIT=<rc>), BOUND_RC, BOUND_SECS
+  local secs="$1" dir="$2" to pid wd t0
+  if [ "$BOUND_HIT" -eq 1 ]; then OUT="(not run: an earlier bound already fired)"; BOUND_RC=124; BOUND_SECS=0; return; fi
+  to=$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)
+  t0=$(date +%s)
+  if [ -n "$to" ]; then
+    ( cd "$dir" && FRESHNESS_TRUFFLEHOG="$TH_UNDER_TEST" FRESHNESS_OSV_SCANNER="$OSV_UNDER_TEST" \
+        FRESHNESS_DOTNET="$DOTNET_UNDER_TEST" "$to" "$secs" bash "$FRESH" --secrets --no-install ) > "$TMP/bounded.out" 2>&1
+    BOUND_RC=$?
+  else
+    ( cd "$dir" && FRESHNESS_TRUFFLEHOG="$TH_UNDER_TEST" FRESHNESS_OSV_SCANNER="$OSV_UNDER_TEST" \
+        FRESHNESS_DOTNET="$DOTNET_UNDER_TEST" exec bash "$FRESH" --secrets --no-install ) > "$TMP/bounded.out" 2>&1 &
+    pid=$!
+    ( trap 'kill "$sp" 2>/dev/null; exit 0' TERM; sleep "$secs" & sp=$!; wait "$sp"; kill -9 "$pid" ) >/dev/null 2>&1 &
+    wd=$!
+    wait "$pid"; BOUND_RC=$?
+    kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
+  fi
+  BOUND_SECS=$(( $(date +%s) - t0 ))
+  OUT="$(cat "$TMP/bounded.out")
+EXIT=$BOUND_RC"
+  ALL_KEY_OUT="$ALL_KEY_OUT
+$OUT"
+  if [ "$BOUND_SECS" -ge "$secs" ] || [ "$BOUND_RC" -eq 124 ] || [ "$BOUND_RC" -eq 137 ]; then
+    BOUND_HIT=1
+    bad "the key scan finished inside its ${secs} s bound" "under ${secs} s" "${BOUND_SECS}s, exit $BOUND_RC (a loop reading .secret-shapes-allow)"
+  fi
+}
 commit_all() {
   ( cd "$1" && git add -A && git -c user.name=t -c user.email=t@example.invalid \
       -c commit.gpgsign=false commit -qm "${2:-fixture}" >/dev/null 2>&1 )
@@ -451,7 +531,7 @@ pem() { printf '%sBEGIN %sPRIVATE KEY%s\n%s\n%sEND %sPRIVATE KEY%s\n' "$M5" "$1"
 dpkey() {  # $1 = plain | encrypted
   printf '<?xml version="1.0" encoding="utf-8"?>\n<key id="d51365dc-16f0-4e2a-918c-df1fef2bdb34" version="1">\n  <descriptor><descriptor>\n'
   if [ "$1" = plain ]; then
-    printf '    <masterKey p4:requiresEncryption="true" xmlns:p4="http://schemas.asp.net/2015/03/dataProtection">\n      <value>%s</value>\n    </masterKey>\n' "$LINE64"
+    printf '    <masterKey p4:requiresEncryption="true" xmlns:p4="http://schemas.asp.net/2015/03/dataProtection">\n      <value>%s</value>\n    </masterKey>\n' "${2:-$LINE64}"
   else
     printf '    <masterKey><encryptedSecret decryptorType="X"><EncryptedData>%s</EncryptedData></encryptedSecret></masterKey>\n' "$LINE64"
   fi
@@ -567,6 +647,20 @@ expect_absent   "59 body characters is not a key" "under.pem" "$OUT"
 expect_contains "60 is" "[FINDING] at.pem — PEM private key (EC)" "$OUT"
 expect_absent   "tokens under 40 characters never add up to a key" "short-tokens.pem" "$OUT"
 
+# Spec 085 R3: the 40-character token floor is inclusive, in tokens() and in the DP threshold.
+# The awk program is a string, so the mutation runner cannot reach it; this pins both >= by hand.
+printf '\n  -- K8  085-AC-3 a Data Protection <value> of exactly 40 base64 characters is a key; 39 is not\n'
+P=$(mkrepo k8dp)
+T40="${LINE64%????????????????????????}"   # 40 base64 characters
+mkdir -p "$P/at40" "$P/under39"
+dpkey plain "$T40" > "$P/at40/$GUIDXML"
+dpkey plain "${T40%?}" > "$P/under39/$GUIDXML"
+commit_all "$P"
+keyscan "$P"
+expect_contains "085-AC-3 a 40-character DP master key is a FINDING" \
+  "[FINDING] at40/$GUIDXML — ASP.NET Data Protection key (plaintext master key)" "$OUT"
+expect_absent   "085-AC-3 …39 characters is not a key" "under39/" "$OUT"
+
 printf '\n  -- K9  one key at three paths, spaces included, is three lines\n'
 P=$(mkrepo k9); mkdir -p "$P/App/My Project/~BROMIUM" "$P/App/~BROMIUM"
 printf 'pfx' > "$P/App/Temp Key.pfx"; cp "$P/App/Temp Key.pfx" "$P/App/My Project/~BROMIUM/Temp Key.pfx"
@@ -600,17 +694,46 @@ P=$(mkrepo k12); mkdir -p "$P/tests/fixtures"
 pem "RSA " "$BODY" > "$P/tests/fixtures/throwaway.pem"; pem "RSA " "$BODY" > "$P/real.pem"
 printf '# fixtures\n\ntests/fixtures/*.pem   # generated for the parser tests, never deployed\nreal.pem\n' > "$P/.secret-shapes-allow"
 commit_all "$P"
-keyscan "$P"
+bounded_keyscan 20 "$P"
 expect_contains "allowed hit is printed with its reason" "[ALLOWED] tests/fixtures/throwaway.pem — PEM private key (RSA) — at HEAD — generated for the parser tests, never deployed" "$OUT"
 expect_contains "a line with no reason is named by number" "[WARN] .secret-shapes-allow:4 has no '# reason'" "$OUT"
 expect_contains "…and does not allow" "[FINDING] real.pem" "$OUT"
 expect_contains "the summary counts the allowed one" "Keys:    1 KEY FILE(S) FOUND — rotate now, 1 allowed" "$OUT"
 ( cd "$P" && git rm -q real.pem ); commit_all "$P" drop
 ( cd "$P" && printf 'tests/fixtures/*.pem  # fixtures\nreal.pem  # rotated 2026-09-29, purge pending\n' > .secret-shapes-allow ); commit_all "$P" allow
-keyscan "$P"
+bounded_keyscan 20 "$P"
 expect_contains "a rotated history-only key can be allowed" "[ALLOWED] real.pem — PEM private key (RSA) — history only" "$OUT"
 expect_contains "…and the pass is clean with the allowances counted" "Keys:    clean, 2 allowed" "$OUT"
 expect_exit     "…exit 0" 0 "$OUT"
+
+printf '\n  -- K12b 092-AC-4 a last allow line with no newline is applied, inside a 20 s bound of our own\n'
+# The `|| [ -n "$ka_line" ]` in load_key_allow is what reads an unterminated last line; turned into
+# -z it drops that line here and spins forever on a file that does end in a newline. Either way this
+# case must fail on its own, inside its bound, rather than leave the hang to the runner's timeout.
+P=$(mkrepo k12b); mkdir -p "$P/tests/fixtures"
+pem "RSA " "$BODY" > "$P/tests/fixtures/throwaway.pem"
+printf '# fixtures\ntests/fixtures/*.pem  # fixture key, never deployed' > "$P/.secret-shapes-allow"
+commit_all "$P"
+bounded_keyscan 20 "$P"
+[ "$BOUND_HIT" -eq 0 ] && ok "092-AC-4 finished inside the 20 s bound (${BOUND_SECS}s, exit $BOUND_RC)"
+expect_contains "092-AC-4 the unterminated last line is applied" "[ALLOWED] tests/fixtures/throwaway.pem — PEM private key (RSA) — at HEAD — fixture key, never deployed" "$OUT"
+expect_absent   "092-AC-4 …and it is not named as reasonless" ".secret-shapes-allow:2 has no" "$OUT"
+
+printf '\n  -- K12c [102] the scanner and its self-test are allowed with no .secret-shapes-allow at all\n'
+# Every project holds this file's printf fixtures in its history, and .secret-shapes-allow is
+# project-owned. The built-in exemption is two exact paths: a neighbour or a copy elsewhere still flags.
+P=$(mkrepo k12c); mkdir -p "$P/scripts" "$P/vendor/scripts"
+pem "RSA " "$BODY" > "$P/scripts/test-project-freshness.sh"
+pem "RSA " "$BODY" > "$P/scripts/project-freshness.sh"
+pem "RSA " "$BODY" > "$P/scripts/test-project-freshness.sh.bak"
+pem "RSA " "$BODY" > "$P/vendor/scripts/test-project-freshness.sh"
+commit_all "$P"
+bounded_keyscan 20 "$P"
+expect_contains "[102] the self-test is ALLOWED, with the built-in reason" "[ALLOWED] scripts/test-project-freshness.sh — PEM private key (RSA) — at HEAD — built in:" "$OUT"
+expect_contains "[102] the scanner itself is ALLOWED" "[ALLOWED] scripts/project-freshness.sh — PEM private key (RSA) — at HEAD — built in:" "$OUT"
+expect_contains "[102] a neighbour with a suffix still flags" "[FINDING] scripts/test-project-freshness.sh.bak" "$OUT"
+expect_contains "[102] the same name in another directory still flags" "[FINDING] vendor/scripts/test-project-freshness.sh" "$OUT"
+expect_contains "[102] the summary counts both" "Keys:    2 KEY FILE(S) FOUND — rotate now, 2 allowed" "$OUT"
 
 printf '\n  -- K13 outside git: the working tree is scanned\n'
 P="$TMP/k13"; mkdir -p "$P/cfg" "$P/node_modules/x"
@@ -643,6 +766,12 @@ TH_UNDER_TEST="$NO_BIN/trufflehog"
 keyscan "$P" --deps
 expect_contains "--deps does not run the key scan" "Keys:    not run (--deps)" "$OUT"
 expect_absent   "…nor print its section" "[2/6] key-shape" "$OUT"
+# Spec 085 R3: the first scope flag narrows, a second one widens back.
+keyscan "$P"
+expect_contains "085-AC-3 --secrets alone does not run the deps audit" "npm:     not run (--secrets)" "$OUT"
+keyscan "$P" "--deps --secrets"
+expect_absent   "085-AC-3 --deps --secrets runs the deps audit" "npm:     not run" "$OUT"
+expect_absent   "085-AC-3 …and the key scan" "Keys:    not run" "$OUT"
 
 printf '\n  -- K18 escapes and prefixes: +, \/, CRLF, commented-out body lines\n'
 P=$(mkrepo k18); mkdir -p "$P/cfg"
@@ -750,7 +879,7 @@ LC_ALL=C awk -v m="$M5" 'BEGIN { for (c = 0; c < 400; c++) { print m "BEGIN CERT
 pem "" "$BODY" > "$P/k.pem"
 printf 'k.pem  #   \n' > "$P/.secret-shapes-allow"
 commit_all "$P"
-keyscan "$P"
+bounded_keyscan 20 "$P"
 expect_absent   "a 250 KB text bundle is not called binary" "cacert.pem" "$OUT"
 expect_contains "'#' followed by only spaces is no reason" "[WARN] .secret-shapes-allow:1 has no '# reason'" "$OUT"
 expect_contains "…so the key is still a FINDING" "[FINDING] k.pem" "$OUT"
@@ -785,6 +914,22 @@ keyscan "$P"
 expect_contains "SC-038-02 exit 183 is a finding" "[FINDING] trufflehog found verified secret(s)" "$OUT"
 expect_contains "…in the SUMMARY" "Secrets: VERIFIED SECRET(S) FOUND" "$OUT"
 expect_contains "…and exits 1" "EXIT=1" "$OUT"
+# H2: the plain printer shows "Raw result: <credential>" and this output reaches reports, the
+# nightly log and the transcript. The script asks for --json and prints detector + location only.
+TH_UNDER_TEST="$TMP/stubs/th29/json/trufflehog"; mkdir -p "$(dirname "$TH_UNDER_TEST")"
+cat > "$TH_UNDER_TEST" <<'STUB'
+#!/bin/sh
+echo "$0 $*" >> "$0.calls"
+printf '%s\n' '{"SourceMetadata":{"Data":{"Git":{"commit":"0123456789abcdef0123","file":"appsettings.json","line":7}}},"DetectorName":"AWS","Verified":true,"Raw":"AKIAH2RAWSECRETVALUE","RawV2":"AKIAH2RAWSECRETVALUEv2","Redacted":"AKIAH2RED"}'
+exit 183
+STUB
+chmod +x "$TH_UNDER_TEST"
+keyscan "$P"
+expect_contains "a verified hit asks trufflehog for --json" "--json" "$(cat "$TH_UNDER_TEST.calls" 2>/dev/null)"
+expect_contains "…names detector, file, line and commit" "[VERIFIED] AWS — appsettings.json:7 @ 0123456789ab" "$OUT"
+expect_absent   "…and never prints the credential" "AKIAH2RAWSECRETVALUE" "$OUT"
+expect_absent   "…nor its redacted form" "AKIAH2RED" "$OUT"
+expect_contains "…and is still a finding" "[FINDING] trufflehog found verified secret(s)" "$OUT"
 TH_UNDER_TEST="$TMP/stubs/th29/err/trufflehog"; mkthstub "$TH_UNDER_TEST" 1 "error running scan: failed to read index file"
 keyscan "$P"
 expect_contains "SC-038-03 exit 1 could not scan" "[WARN] trufflehog could not scan (exit 1)" "$OUT"
@@ -811,6 +956,57 @@ if command -v trufflehog >/dev/null 2>&1; then
   expect_absent   "…and no breach" "[FINDING] trufflehog" "$OUT"
 fi
 TH_UNDER_TEST="$NO_BIN/trufflehog"
+
+# Spec 109 (F230): survivors of the 2026-11-16 and 2026-11-17 mutation samples.
+printf '\n  -- K30 spec 109: the self-installer runs only when it may, and the scan reasons are its own\n'
+# The installers are stubs that record and fail, first on PATH, so no case can reach the network; a
+# real trufflehog is filtered off PATH so "not found" is true on every machine.
+INST="$TMP/stubs/k30inst"; mkdir -p "$INST"
+for b in brew scoop curl go; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\nexit 1\n' "$b" "$INST" > "$INST/$b"; chmod +x "$INST/$b"; done
+K30PATH="$INST"; _ifs=$IFS; IFS=:
+for _d in $PATH; do [ -x "$_d/trufflehog" ] || K30PATH="$K30PATH:$_d"; done; IFS=$_ifs
+P=$(mkrepo k30); printf 'x\n' > "$P/README"; commit_all "$P"
+k30() { rm -f "$INST/calls"; OUT=$( cd "$P" && env PATH="$K30PATH" HOME="$TMP/k30home" "$@" bash "$FRESH" --secrets $K30ARGS 2>&1 ); }
+K30ARGS=""; k30 env
+expect_contains "109 control: no seam, installs allowed — the installer runs" "[INSTALL] trufflehog not found" "$OUT"
+expect_contains "109 control: …and reaches a stubbed installer"               "brew install" "$(cat "$INST/calls" 2>/dev/null)"
+K30ARGS="--no-install"; k30 env
+expect_absent   "109 :94 --no-install: no install attempt"                   "[INSTALL]" "$OUT"
+expect_absent   "109 :94 …no installer was called"                           "install" "$(cat "$INST/calls" 2>/dev/null)"
+expect_contains "109 :94 …and the scan is said to be skipped"                "Secrets: skipped (trufflehog unavailable)" "$OUT"
+K30ARGS=""; k30 env FRESHNESS_TRUFFLEHOG="$NO_BIN/trufflehog"
+expect_absent   "109 :96 a missing seam-named binary is never installed over" "[INSTALL]" "$OUT"
+expect_absent   "109 :96 …no installer was called"                           "install" "$(cat "$INST/calls" 2>/dev/null)"
+expect_contains "109 :96 …and the scan is said to be skipped"                "Secrets: skipped (trufflehog unavailable)" "$OUT"
+# :213 trufflehog's structured log carries the reason in its JSON tail; the report quotes the reason,
+# not the whole log line. A plain line (SC-038-03 above) is quoted as it came.
+TH_UNDER_TEST="$TMP/stubs/k30th/trufflehog"
+mkdir -p "$(dirname "$TH_UNDER_TEST")"
+cat > "$TH_UNDER_TEST" <<'STUB'
+#!/bin/sh
+printf '%s\n' '2026-11-17T00:00:00Z	error	trufflehog	error running scan	{"error": "the k30 reason"}' >&2
+exit 1
+STUB
+chmod +x "$TH_UNDER_TEST"
+keyscan "$P"
+expect_contains "109 :213 the JSON error's reason is quoted on its own" "trufflehog said: the k30 reason" "$OUT"
+TH_UNDER_TEST="$NO_BIN/trufflehog"
+# :758 the npm SUMMARY carries npm's own count line, or says advisories were found when npm gave none.
+P=$(mkrepo k30npm); mkpkg "$P/package.json" app
+printf '{ "name": "app", "lockfileVersion": 3, "packages": {} }\n' > "$P/package-lock.json"
+mkstub "$TMP/stubs/k30npm/npm" '3 vulnerabilities (1 low, 2 high)' 1
+OUT=$(PATH="$TMP/stubs/k30npm:$PATH" run "$P")
+expect_contains "109 :758 the SUMMARY quotes npm's count" "advisories — ./: 3 vulnerabilities (1 low, 2 high);" "$OUT"
+mkstub "$TMP/stubs/k30npm2/npm" 'audit failed with no count' 1
+OUT=$(PATH="$TMP/stubs/k30npm2:$PATH" run "$P")
+expect_contains "109 :758 no count from npm: the SUMMARY says advisories found" "advisories — ./: advisories found;" "$OUT"
+# :129 a root that cannot be entered is exit 2, never a scan of somewhere else.
+NOCD="$TMP/k30nocd"; mkdir -p "$NOCD"
+OUT=$( cd "$NOCD" && chmod 000 "$NOCD" && bash "$FRESH" --deps --no-install 2>&1; echo "EXIT=$?" ); chmod 755 "$NOCD"
+case "$OUT" in
+  *"Permission denied"*"EXIT="*|*"cannot cd"*) expect_contains "109 :129 an unreachable root exits 2" "EXIT=2" "$OUT" ;;
+  *) ok "109 :129 skipped: this platform enters a mode-000 cwd (root?)" ;;
+esac
 
 printf '\n  -- K17 FR-06: no byte of any fixture key reaches any output\n'
 expect_absent "the sentinel never appears" "$SENT" "$ALL_KEY_OUT"

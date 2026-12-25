@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname -- "$0")/self-test-env.sh" || exit 1
 # test-runtime-markers-ignored.sh — every machine-local marker the hooks write is gitignored,
 # every record they mean to commit is not, and a marker nobody classified is a failure.
 #
@@ -75,7 +76,8 @@ TRACKED_BY_DESIGN='.claude/.template-sync%the sync manifest — a project commit
 .claude/.sync-stack%the declared stack for this project, read by the guards
 .claude/.sync-local%accepted intentional differences from the template
 .claude/.template-sync-verify%the verify command this project declares for its sync commits
-.claude/.runtime-markers%project-local bucket additions (below) — a record a project commits'
+.claude/.runtime-markers%project-local bucket additions (below) — a record a project commits
+.claude/.suite-command%the whole-suite command a project declares for project-maintenance --suite (spec 051) — a project decision, committed like .template-sync-verify'
 
 HELPER_REL="scripts/harness-gitignore.sh"
 
@@ -239,8 +241,10 @@ EOF
   # worked examples would have to be silenced, and a silenced gate is not one.
   # --exclude the managed list too (spec 040): it holds PATTERNS, not writes, and its
   # `.claude/.local-llm-*` would otherwise be read as a marker called `.claude/.local-llm-`.
+  # --exclude lane-catchup.sh and its test as well (spec 082): the credential-store list names paths under the
+  # developer's HOME (`~/.claude/.credentials.json`), deny rules it keeps, never a project write.
   found=$(grep -rhoE '\.claude/\.[A-Za-z0-9_-]+' \
-            --exclude="$(basename "$0")" --exclude="$(basename "$HELPER_REL")" \
+            --exclude="$(basename "$0")" --exclude="$(basename "$HELPER_REL")" --exclude=lane-catchup.sh --exclude=test-lane-catchup.sh \
             "$root"/scripts/*.sh 2>/dev/null | sort -u)
   while IFS= read -r p; do
     [ -n "$p" ] || continue
