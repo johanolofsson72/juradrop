@@ -163,6 +163,7 @@ impl OllamaClient {
             model: model.to_string(),
             prompt: prompt.into_inner(),
             stream: false,
+            think: false,
             options: GenerateOptions {
                 num_ctx: GENERATE_NUM_CTX,
             },
@@ -308,6 +309,9 @@ struct GenerateRequest {
     model: String,
     prompt: String,
     stream: bool,
+    /// Reasoning models think by default, which costs minutes per document and
+    /// eats the context window. Models without the capability ignore this.
+    think: bool,
     options: GenerateOptions,
 }
 
@@ -386,6 +390,7 @@ mod tests {
             model: "gemma3:4b".to_string(),
             prompt: "x".to_string(),
             stream: false,
+            think: false,
             options: GenerateOptions {
                 num_ctx: GENERATE_NUM_CTX,
             },

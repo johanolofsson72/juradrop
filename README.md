@@ -99,9 +99,9 @@ For contributors and the curious. End-users should grab a [release](https://gith
 
 ### Prerequisites
 
-- macOS 12 (Monterey) or later, Apple Silicon
+- macOS 14 (Sonoma) or later, Apple Silicon
 - [Xcode Command Line Tools](https://developer.apple.com/) — `xcode-select --install`
-- [Node 22+](https://nodejs.org/) — via `nvm` or Homebrew
+- [Node 24+](https://nodejs.org/) — via `nvm` or Homebrew
 - [Rust toolchain](https://rustup.rs/) — `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
 - The Apple Silicon Rust target — `rustup target add aarch64-apple-darwin`
 
@@ -111,7 +111,7 @@ For contributors and the curious. End-users should grab a [release](https://gith
 git clone https://github.com/johanolofsson72/juradrop.git
 cd juradrop
 npm install
-bash scripts/fetch-ollama.sh   # one-time: pulls the pinned Ollama binary (~75 MB) into src-tauri/binaries/
+bash scripts/fetch-ollama.sh   # one-time: downloads the pinned Ollama release (~150 MB unpacked) into src-tauri/binaries/
 npm run tauri dev              # opens the dev window
 ```
 

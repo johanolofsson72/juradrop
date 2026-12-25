@@ -11,7 +11,7 @@ Den här guiden går igenom allt du behöver för att komma igång. Du behöver 
 3. Dra `JuraDrop` till mappen `Program`.
 4. Öppna JuraDrop från `Program`.
 
-Appen är signerad och granskad av Apple, så du ska inte få någon varning när du öppnar den. Den fungerar på macOS 12 eller senare, både på nya Mac-datorer med Apple-chip och äldre med Intel.
+Appen är signerad och granskad av Apple, så du ska inte få någon varning när du öppnar den. Den fungerar på macOS 14 (Sonoma) eller senare, både på nya Mac-datorer med Apple-chip och äldre med Intel.
 
 ## Första starten
 

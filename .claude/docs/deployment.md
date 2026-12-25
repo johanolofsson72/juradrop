@@ -14,7 +14,7 @@ Before the first release:
 
 ## GitHub Secrets (set under repo Settings → Secrets and variables → Actions)
 
-The names below are what `.github/workflows/release.yml` reads — they are the exact names `tauri-action@v0` expects. Each secret must be set BEFORE pushing the first release tag.
+The names below are what `.github/workflows/release.yml` reads — they are the exact names `tauri-action@v1` expects. Each secret must be set BEFORE pushing the first release tag.
 
 | Secret | Value | Where to get it |
 |---|---|---|
@@ -108,7 +108,8 @@ Key fields the pipeline depends on (full file lives in the repo, updated by spec
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {
-      "minimumSystemVersion": "12.0",
+      "files": { "MacOS/lib/ollama": "binaries/ollama-runtime" },
+      "minimumSystemVersion": "14.0",
       "signingIdentity": null,
       "providerShortName": null
     }
@@ -128,13 +129,16 @@ The `signingIdentity` is `null` in the file — the GH Actions runner reads it f
 
 ## Ollama sidecar bundling
 
-`src-tauri/binaries/ollama-aarch64-apple-darwin` and `src-tauri/binaries/ollama-x86_64-apple-darwin` are the bundled Ollama binaries. They get included via `tauri.conf.json`:
+`scripts/fetch-ollama.sh` downloads the pinned, SHA-256-checked Ollama release into the gitignored `src-tauri/binaries/`:
 
-```json
-"externalBin": ["binaries/ollama"]
-```
+- `ollama-<target>-apple-darwin` — the server, bundled through `"externalBin": ["binaries/ollama"]` into `Contents/MacOS/ollama`. Tauri re-signs it with our Developer ID.
+- `ollama-runtime/` — `llama-server`, the process that runs inference since Ollama v0.34, plus its x86_64 libraries. `bundle.macOS.files` copies the directory to `Contents/MacOS/lib/ollama`, where the server looks for it. These files keep upstream's Developer ID signature (hardened runtime, secure timestamp), which notarization accepts.
 
-Both binaries MUST be code-signed individually with the same Developer ID before being bundled, OR `tauri-action` will sign them as nested executables during the outer `.app` signing pass. The latter is simpler and what we use.
+For `tauri dev` and tests, `src-tauri/build.rs` links `lib/ollama` in the target directory to `ollama-runtime/`.
+
+The MLX libraries (~450 MB) are left out, so only pin GGUF models. A `-mlx` tag, or a default tag that resolves to MLX on macOS, will not run.
+
+`minimumSystemVersion` follows the bundled Ollama binary's own minimum (`vtool -show-build`), currently macOS 14. Check it on every engine bump.
 
 ## Document parsing (Rust crates)
 

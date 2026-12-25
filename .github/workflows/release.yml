@@ -47,15 +47,15 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history so tag annotations + version detection work.
           fetch-depth: 0
 
-      - name: Install Node 22
-        uses: actions/setup-node@v4
+      - name: Install Node 26
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
 
       - name: Install Rust toolchain
@@ -111,7 +111,7 @@ jobs:
       # ============================================================
 
       - name: Build, sign, notarize, draft release
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           # Apple Developer signing
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}

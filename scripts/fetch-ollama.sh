@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# fetch-ollama.sh — downloads the pinned Ollama server binary and places it
-# at src-tauri/binaries/ollama-aarch64-apple-darwin (Tauri sidecar naming).
+# fetch-ollama.sh — downloads the pinned Ollama release and places the server
+# binary at src-tauri/binaries/ollama-aarch64-apple-darwin (Tauri sidecar
+# naming) and its model runner in src-tauri/binaries/ollama-runtime/.
 #
 # Per spec 002 research.md R-001. Version pin and SHA-256 hash are deliberate
 # supply-chain integrity controls. Spec 006 (signing-and-ci) will re-sign
@@ -8,17 +9,14 @@
 
 set -euo pipefail
 
-# Pinned version. Bump deliberately when upgrading; re-pin the hash too.
-# Bumped from v0.5.4 → v0.24.0 because v0.5.4 cannot pull gemma3:* (the
-# manifest endpoint returns 412 "requires a newer version of Ollama").
-# Previous SHA-256 for v0.5.4 was
-# 2424d20363d1b0c7249fef40af3561c61101b1129ed7f22ba408deee0f12227f.
-OLLAMA_VERSION="v0.24.0"
+# Pinned version. Bump deliberately when upgrading; re-pin the hash too (GitHub
+# publishes the asset digest: gh api repos/ollama/ollama/releases/latest).
+OLLAMA_VERSION="v0.40.26"
 OLLAMA_ZIP_URL="https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}/Ollama-darwin.zip"
 
 # Pinned SHA-256 of the downloaded zip. Set to empty on first run; the script
 # will print the observed hash so you can paste it here and commit.
-EXPECTED_SHA256="8073624ec7986f9259f14a1234f5a5818f6285767f08b18cd0fbb4d1136599b1"
+EXPECTED_SHA256="307d687c55c9272cf3e67ed1cd5b66c8f567c10524e88bbcedccb5bd0fe0e2d6"
 
 # Paths
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,10 +30,14 @@ X86_BINARY="${BINARIES_DIR}/ollama-x86_64-apple-darwin"
 # triple and needs the fat binary under this name too (the per-arch compile
 # sub-builds use the thin slices above).
 UNIVERSAL_BINARY="${BINARIES_DIR}/ollama-universal-apple-darwin"
+# Since v0.34 the server starts a separate `llama-server` for inference. It
+# looks for it in lib/ollama next to its own executable; tauri.conf.json
+# (bundle) and build.rs (dev) both put this directory there.
+RUNTIME_DIR="${BINARIES_DIR}/ollama-runtime"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-mkdir -p "${BINARIES_DIR}"
+mkdir -p "${BINARIES_DIR}" "${RUNTIME_DIR}"
 
 echo "[fetch-ollama] downloading ${OLLAMA_VERSION} from ${OLLAMA_ZIP_URL}"
 curl -fL --proto '=https' --tlsv1.2 -o "${WORK_DIR}/Ollama-darwin.zip" "${OLLAMA_ZIP_URL}"
@@ -109,7 +111,37 @@ xattr -d com.apple.quarantine "${ARM_BINARY}" 2>/dev/null || true
 xattr -d com.apple.quarantine "${X86_BINARY}" 2>/dev/null || true
 xattr -d com.apple.quarantine "${UNIVERSAL_BINARY}" 2>/dev/null || true
 
+# The model runner. llama-server is static on arm64; its x86_64 slice loads the
+# dylibs by their major-version names and the libggml-cpu variants at runtime.
+# The files keep upstream's Developer ID signature, which notarization accepts,
+# so never modify them. The MLX libraries (~450 MB) are left out: they only
+# serve MLX-format models and JuraDrop pins GGUF ones.
+SOURCE_DIR="$(dirname "${SOURCE_BINARY}")"
+RUNTIME_FILES=(
+    llama-server
+    libllama-server-impl.dylib
+    libllama-common.1.dylib
+    libllama.1.dylib
+    libmtmd.1.dylib
+    libggml.1.dylib
+    libggml-base.1.dylib
+)
+for cpu_lib in "${SOURCE_DIR}"/libggml-cpu-*.so; do
+    RUNTIME_FILES+=("$(basename "${cpu_lib}")")
+done
+rm -f "${RUNTIME_DIR}"/*
+for name in "${RUNTIME_FILES[@]}"; do
+    if [[ ! -f "${SOURCE_DIR}/${name}" ]]; then
+        echo "[fetch-ollama] FATAL: ${name} is missing from Ollama ${OLLAMA_VERSION}. The upstream layout changed; inspect it before bumping."
+        exit 4
+    fi
+    cp -L "${SOURCE_DIR}/${name}" "${RUNTIME_DIR}/${name}"
+    xattr -d com.apple.quarantine "${RUNTIME_DIR}/${name}" 2>/dev/null || true
+    codesign --verify --strict "${RUNTIME_DIR}/${name}"
+done
+
 echo "[fetch-ollama] done."
 echo "  arm64    : ${ARM_BINARY} ($(stat -f '%z' "${ARM_BINARY}") bytes, archs: $(lipo -archs "${ARM_BINARY}"))"
 echo "  x86_64   : ${X86_BINARY} ($(stat -f '%z' "${X86_BINARY}") bytes, archs: $(lipo -archs "${X86_BINARY}"))"
 echo "  universal: ${UNIVERSAL_BINARY} ($(stat -f '%z' "${UNIVERSAL_BINARY}") bytes, archs: $(lipo -archs "${UNIVERSAL_BINARY}"))"
+echo "  runtime  : ${RUNTIME_DIR} (${#RUNTIME_FILES[@]} files)"
