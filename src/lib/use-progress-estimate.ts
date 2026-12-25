@@ -81,13 +81,13 @@ export function useProgressEstimate(opts: Options = {}): ProgressEstimate {
   const total = opts.estimatedTotalBytes ?? ESTIMATED_TOTAL_BYTES;
 
   // Subscribe to the store's progress_percent so component re-renders
-  // tick with the percent. The sample buffer lives in a ref so it
-  // doesn't trigger renders on every push.
+  // tick with the percent.
   const storePct = useStatusStore((s) => s.status.progress_percent);
 
-  const samplesRef = useRef<Sample[]>([]);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  // Mirrors the newest sample's timestamp for the stale poll below.
+  const lastSampleAtRef = useRef<number | null>(null);
   const [label, setLabel] = useState<'downloading' | 'waiting'>('downloading');
-  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -96,13 +96,10 @@ export function useProgressEstimate(opts: Options = {}): ProgressEstimate {
       subscribeProgress((percent) => {
         const now = Date.now();
         const bytes = Math.floor((percent / 100) * total);
-        samplesRef.current.push({ t: now, bytes });
-        // Drop samples older than windowMs.
-        while (samplesRef.current.length > 0 && now - samplesRef.current[0]!.t > windowMs) {
-          samplesRef.current.shift();
-        }
+        lastSampleAtRef.current = now;
+        // Append, and drop samples older than windowMs.
+        setSamples((prev) => [...prev, { t: now, bytes }].filter((s) => now - s.t <= windowMs));
         setLabel('downloading');
-        setTick((x) => x + 1);
       }),
     );
   }, [windowMs, total]);
@@ -112,10 +109,8 @@ export function useProgressEstimate(opts: Options = {}): ProgressEstimate {
   // before GAP-C / TLA+ tightening).
   useEffect(() => {
     const id = setInterval(() => {
-      const samples = samplesRef.current;
-      if (samples.length === 0) return;
-      const last = samples[samples.length - 1]!;
-      const elapsed = Date.now() - last.t;
+      if (lastSampleAtRef.current === null) return;
+      const elapsed = Date.now() - lastSampleAtRef.current;
       if (elapsed >= staleMs) {
         // Once the last sample is older than staleMs, the label is 'waiting'.
         // (Previously a `current === 'waiting' ? current : 'waiting'` ternary
@@ -126,8 +121,7 @@ export function useProgressEstimate(opts: Options = {}): ProgressEstimate {
     return () => clearInterval(id);
   }, [staleMs]);
 
-  // Derive the snapshot every render — pure function of the ref state.
-  const samples = samplesRef.current;
+  // Derive the snapshot every render — pure function of the sample state.
   const last = samples.length > 0 ? samples[samples.length - 1]! : undefined;
   const lastByteCount = last?.bytes ?? 0;
   const derivedPct = total > 0 ? Math.round((lastByteCount / total) * 100) : 0;
@@ -136,9 +130,6 @@ export function useProgressEstimate(opts: Options = {}): ProgressEstimate {
   const bps = label === 'waiting' ? 0 : meanBps(samples);
   const remainingBytes = Math.max(0, total - lastByteCount);
   const etaSeconds = bps > 0 ? remainingBytes / bps : null;
-
-  // Mark `tick` as consumed so the linter doesn't complain.
-  void tick;
 
   return {
     lastPct: storePct ?? lastPct,

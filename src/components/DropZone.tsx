@@ -93,11 +93,11 @@ export function DropZone({ zoneId }: DropZoneProps) {
         'data-[state=dragover]:bg-[#007aff]/5 dark:data-[state=dragover]:bg-[#0a84ff]/5',
         'data-[state=dragover]:animate-pulse',
         'data-[state=processing]:border-[#007aff] dark:data-[state=processing]:border-[#0a84ff]',
-        'data-[state=processing]:bg-[#007aff]/[0.04] dark:data-[state=processing]:bg-[#0a84ff]/[0.04]',
+        'data-[state=processing]:bg-[#007aff]/4 dark:data-[state=processing]:bg-[#0a84ff]/4',
         'data-[state=success]:border-solid data-[state=success]:border-emerald-500',
-        'data-[state=success]:bg-emerald-500/[0.08]',
+        'data-[state=success]:bg-emerald-500/8',
         'data-[state=error]:border-solid data-[state=error]:border-destructive',
-        'data-[state=error]:bg-destructive/[0.08]',
+        'data-[state=error]:bg-destructive/8',
         'data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-60',
       ].join(' ')}
       style={{ minHeight: '9.5rem' }}
@@ -152,7 +152,7 @@ export function DropZone({ zoneId }: DropZoneProps) {
             'mt-3 cursor-pointer text-xs font-normal',
             'text-muted-foreground underline-offset-4',
             'hover:text-foreground hover:underline',
-            'focus-visible:text-foreground focus-visible:underline focus-visible:outline-none',
+            'focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden',
             'transition-colors duration-150',
           ].join(' ')}
         >
@@ -175,7 +175,7 @@ export function DropZone({ zoneId }: DropZoneProps) {
             'text-muted-foreground transition-colors duration-150',
             disabled
               ? 'cursor-not-allowed opacity-40'
-              : 'cursor-pointer hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none',
+              : 'cursor-pointer hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-hidden',
           ].join(' ')}
         >
           Välj fil

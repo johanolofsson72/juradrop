@@ -11,7 +11,7 @@ import { STARTUP_STRINGS, STARTUP_TIPS } from '@/lib/startup-strings';
 
 const LINK_BUTTON =
   'text-xs font-medium text-primary underline-offset-4 transition-colors duration-150 ' +
-  'hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' +
+  'hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ' +
   'focus-visible:ring-offset-1';
 
 export function StartupCard() {
@@ -79,7 +79,7 @@ export function StartupCard() {
         onClick={dismiss}
         aria-label={STARTUP_STRINGS.dismiss_label}
         className="rounded-md p-1 text-muted-foreground transition-colors duration-150
-                   hover:bg-muted/60 hover:text-foreground focus-visible:outline-none
+                   hover:bg-muted/60 hover:text-foreground focus-visible:outline-hidden
                    focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X aria-hidden="true" className="h-4 w-4" />

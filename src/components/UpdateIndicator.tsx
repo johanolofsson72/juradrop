@@ -62,9 +62,9 @@ export function UpdateIndicator() {
         aria-live="polite"
         role="status"
         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full
-                   bg-card/80 backdrop-blur-sm border border-border/60
+                   bg-card/80 backdrop-blur-xs border border-border/60
                    text-xs text-muted-foreground hover:bg-muted/60 transition-colors
-                   focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:outline-hidden focus-visible:ring-2
                    focus-visible:ring-ring focus-visible:ring-offset-1"
       >
         {renderBadgeContent(status)}
@@ -138,7 +138,7 @@ function ExpandedPanel({ status, onDismiss }: ExpandedPanelProps) {
   return (
     <div
       className="absolute top-full right-0 mt-2 w-80 rounded-lg border border-border
-                 bg-card p-4 shadow-sm animate-in fade-in-0 slide-in-from-top-1
+                 bg-card p-4 shadow-xs animate-in fade-in-0 slide-in-from-top-1
                  duration-200"
     >
       {status.state === 'available' && <AvailableBody status={status} onDismiss={onDismiss} />}
@@ -160,7 +160,7 @@ function DismissChevron({ onClick }: { onClick: (e: React.MouseEvent) => void })
       onClick={onClick}
       aria-label="Dölj uppdateringsmeddelande"
       className="text-muted-foreground hover:text-foreground transition-colors
-                 focus-visible:outline-none focus-visible:ring-2
+                 focus-visible:outline-hidden focus-visible:ring-2
                  focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
     >
       <span aria-hidden className="text-base leading-none">×</span>
@@ -192,7 +192,7 @@ function AvailableBody({
         onClick={() => void installUpdateNow()}
         className="mt-4 w-full inline-flex items-center justify-center rounded-md
                    bg-primary text-primary-foreground text-sm font-medium h-9 px-3
-                   hover:bg-primary/90 transition-colors focus-visible:outline-none
+                   hover:bg-primary/90 transition-colors focus-visible:outline-hidden
                    focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
       >
         Installera nu
@@ -249,7 +249,7 @@ function ReadyToInstallBody({
           onClick={() => void cancelDeferredRestart()}
           className="mt-4 w-full inline-flex items-center justify-center rounded-md
                      border border-border bg-transparent text-sm font-medium h-9 px-3
-                     hover:bg-muted/60 transition-colors focus-visible:outline-none
+                     hover:bg-muted/60 transition-colors focus-visible:outline-hidden
                      focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         >
           Avbryt
@@ -272,7 +272,7 @@ function ReadyToInstallBody({
         onClick={() => void confirmRestartInstall()}
         className="mt-4 w-full inline-flex items-center justify-center rounded-md
                    bg-primary text-primary-foreground text-sm font-medium h-9 px-3
-                   hover:bg-primary/90 transition-colors focus-visible:outline-none
+                   hover:bg-primary/90 transition-colors focus-visible:outline-hidden
                    focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
       >
         Starta om

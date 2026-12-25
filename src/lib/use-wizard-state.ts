@@ -94,7 +94,8 @@ export function useWizardState(): WizardPhase {
 export function useMinVisibleHold(actual: WizardPhase, minMs = 300): WizardPhase {
   const [held, setHeld] = useState(actual);
   const heldRef = useRef(actual);
-  const mountedAt = useRef(Date.now());
+  const [initialTime] = useState(() => Date.now());
+  const mountedAt = useRef(initialTime);
 
   useEffect(() => {
     if (actual === heldRef.current) return;

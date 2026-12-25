@@ -52,7 +52,7 @@ export function WelcomeWizard() {
       className="fixed inset-0 z-50 flex items-center justify-center bg-background p-8"
     >
       <div
-        className="w-full max-w-md rounded-xl border border-border bg-card p-8 shadow-sm
+        className="w-full max-w-md rounded-xl border border-border bg-card p-8 shadow-xs
                    animate-in fade-in-0 slide-in-from-bottom-2 duration-300"
       >
         <h1
@@ -87,7 +87,7 @@ export function WelcomeWizard() {
             className="inline-flex h-10 items-center justify-center rounded-md
                        bg-primary px-4 text-sm font-medium text-primary-foreground
                        hover:bg-primary/90 transition-colors
-                       focus-visible:outline-none focus-visible:ring-2
+                       focus-visible:outline-hidden focus-visible:ring-2
                        focus-visible:ring-ring focus-visible:ring-offset-1
                        disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -99,7 +99,7 @@ export function WelcomeWizard() {
             className="inline-flex h-10 items-center justify-center rounded-md
                        border border-border bg-transparent px-4 text-sm font-medium
                        text-foreground hover:bg-muted/60 transition-colors
-                       focus-visible:outline-none focus-visible:ring-2
+                       focus-visible:outline-hidden focus-visible:ring-2
                        focus-visible:ring-ring focus-visible:ring-offset-1"
           >
             {WIZARD_STRINGS.welcome_cta_secondary}

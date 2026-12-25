@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
@@ -6,7 +7,7 @@ import path from 'node:path';
 // Port 1420 is the Tauri convention. strictPort prevents Vite from drifting
 // to a different port if 1420 is busy (per research.md R-004).
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

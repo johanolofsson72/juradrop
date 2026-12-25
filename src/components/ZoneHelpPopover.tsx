@@ -60,7 +60,7 @@ export function ZoneHelpPopover({ zoneId }: Props) {
           'flex h-6 w-6 items-center justify-center rounded-full',
           'text-muted-foreground/70 transition-colors',
           'hover:bg-muted hover:text-foreground',
-          'focus-visible:text-foreground focus-visible:outline-none',
+          'focus-visible:text-foreground focus-visible:outline-hidden',
         ].join(' ')}
         data-zone-help-icon={zoneId}
       >

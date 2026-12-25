@@ -31,14 +31,14 @@ export function UpdateRetryFootnote() {
         type="button"
         onClick={() => setExpanded((x) => !x)}
         className="text-[11px] text-muted-foreground/70 hover:text-muted-foreground
-                   transition-colors focus-visible:outline-none focus-visible:underline"
+                   transition-colors focus-visible:outline-hidden focus-visible:underline"
       >
         {timestampLabel}
       </button>
       {expanded && isFailed && status.state === 'failed' && (
         <div
           className="absolute bottom-full right-0 mb-2 w-72 rounded-lg border border-border
-                     bg-card p-3 shadow-sm animate-in fade-in-0 slide-in-from-bottom-1
+                     bg-card p-3 shadow-xs animate-in fade-in-0 slide-in-from-bottom-1
                      duration-200"
         >
           <p className="text-sm text-foreground">{status.message}</p>
@@ -50,7 +50,7 @@ export function UpdateRetryFootnote() {
             }}
             className="mt-3 w-full inline-flex items-center justify-center rounded-md
                        border border-border bg-transparent text-sm font-medium h-8 px-3
-                       hover:bg-muted/60 transition-colors focus-visible:outline-none
+                       hover:bg-muted/60 transition-colors focus-visible:outline-hidden
                        focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
           >
             Sök efter uppdateringar igen

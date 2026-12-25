@@ -54,7 +54,7 @@ export function InstructionField() {
         className={[
           'min-w-0 flex-1 bg-transparent text-sm text-foreground',
           'placeholder:text-muted-foreground',
-          'focus:outline-none',
+          'focus:outline-hidden',
         ].join(' ')}
       />
       {hasText && (
@@ -76,7 +76,7 @@ export function InstructionField() {
             'shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground',
             'transition-colors duration-150',
             'hover:text-foreground',
-            'focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#007aff] dark:focus-visible:ring-[#0a84ff]',
+            'focus-visible:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-[#007aff] dark:focus-visible:ring-[#0a84ff]',
           ].join(' ')}
         >
           <X aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={2.25} />

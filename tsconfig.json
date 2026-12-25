@@ -17,8 +17,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "allowJs": false,
-    "types": ["vitest/globals", "@testing-library/jest-dom", "node"],
-    "baseUrl": ".",
+    "types": ["vitest/globals", "@testing-library/jest-dom/vitest", "vite/client", "node"],
     "paths": {
       "@/*": ["./src/*"]
     }
