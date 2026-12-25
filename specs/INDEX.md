@@ -63,7 +63,7 @@ The pipeline track for each spec is triaged per `.claude/rules/specs.md`:
 - [x] 050 — reliability-fixes — full track [hardened] — updater restart on macOS, first-run consent/pull recovery (TLA+-verified), 90 s stall instead of 5-min cap, docx model label, Cmd+Q stops Ollama, no silent IPC failures, WebView shell perms removed
 - [x] 051 — startup-tips-whats-new — light track — bundled Swedish tip card on every launch (toggle in Settings, localStorage) + one-time "Nytt i versionen" card after an update; no network
 - [x] 052 — release-tooling-docs — spec-only — one-command version bump/CHANGELOG cut script, Swedish user guide, README refresh, safe dependency upgrades, Node 22 in CI; then cut v0.5.0
-- [/] 053 — dependency-engine-model-refresh — spec-only — all dependencies to latest stable, bundled Ollama v0.40.26, re-evaluated model pins, green on current Node/Rust; release + live check
+- [x] 053 — dependency-engine-model-refresh — spec-only — all dependencies to latest stable, bundled Ollama v0.40.26, re-evaluated model pins, green on current Node/Rust; release + live check
 
 ## Register history
 

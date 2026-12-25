@@ -149,3 +149,17 @@ jobs:
           releaseDraft: true
           # FR-005 — universal binary covering Apple Silicon + Intel.
           args: '--target universal-apple-darwin'
+
+      # tauri-action v1 writes api.github.com asset URLs, which are limited to
+      # 60 requests per hour and IP (a campus network shares one), and the
+      # README promises that the updater only talks to github.com.
+      - name: Point the updater manifest at github.com downloads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          gh release download "$TAG" -p latest.json
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/JuraDrop_${TAG#v}_universal.app.tar.gz"
+          jq --arg url "$url" '.platforms |= map_values(.url = $url)' latest.json > fixed.json
+          mv fixed.json latest.json
+          gh release upload "$TAG" latest.json --clobber

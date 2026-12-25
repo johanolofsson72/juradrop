@@ -66,3 +66,10 @@ Measured on an M2 Max with Ollama 0.40.26, the app's prompts, `num_ctx` 8192, re
 | `gemma4:12b-it-qat` (**Stor**) | 7.2 GB | 2 | 9.2 GB | at most one name per run |
 
 Not tested on an 8 GB Mac or on macOS older than 27.
+
+## Release verification (v0.6.0, 2026-12-25)
+
+- Live `latest.json` reports 0.6.0 and links to `github.com`; the archive it links to matches the updater key.
+- The app is notarized and stapled. The engine in the draft DMG answered real prompts on arm64 and, through Rosetta, x86_64.
+- The live DMG is byte-identical to the tested draft.
+- Not run: mutation tests, and an in-place update from an installed 0.5.0.
