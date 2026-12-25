@@ -53,7 +53,7 @@ describe('Spec 027 — download_button sub-states', () => {
     const btn = container.querySelector('[data-tier-download-button="Stor"]') as HTMLButtonElement;
     expect(btn).not.toBeNull();
     expect(btn.textContent).toContain(S.tier_ladda_ned_button);
-    expect(container.querySelector('[data-tier="Stor"]')?.textContent).toContain('8.1 GB');
+    expect(container.querySelector('[data-tier="Stor"]')?.textContent).toContain('7.2 GB');
   });
 
   it('clicking Ladda ned calls start(tier)', () => {

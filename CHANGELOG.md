@@ -6,6 +6,23 @@ Formatet följer [Keep a Changelog](https://keepachangelog.com/sv/1.1.0/), och p
 
 ## [Unreleased]
 
+### Viktigt före uppdateringen
+- **Appen kräver nu macOS 14 (Sonoma) eller senare.** AI-motorn är byggd för macOS 14. Har du en äldre version av macOS ska du stanna på 0.5.0.
+- **En ny AI-modell på cirka 6,1 GB laddas ner första gången du startar 0.6.0.** Zonerna går inte att använda förrän den är klar, så uppdatera när du har ett bra nät och minst 8 GB ledigt på disken.
+
+### Changed
+- **Nya AI-modeller** (spec 053). Alla tre valen är nu Gemma 4. Vi jämförde åtta modeller på appens egna uppgifter, och de nya lämnade kvar klart färre namn när de anonymiserade. Ingen modell hittar alla namn varje gång, så läs igenom resultatet innan du delar det.
+- Snabb är nu 4,3 GB, Smart 6,1 GB och Stor 7,2 GB. Den gamla Snabb kunde fastna och skriva i all oändlighet.
+- Körde du Snabb eller Stor går appen tillbaka till Smart efter uppdateringen. Ladda ner den modell du vill ha under Inställningar.
+- De gamla modellerna ligger kvar på disken. Appen raderar dem inte.
+- AI-motorn Ollama är uppdaterad från 0.24 till 0.40.26, och nästan alla andra beroenden till senaste version.
+
+### Fixed
+- PDF:er som går att öppna utan lösenord men är skyddade mot redigering kan nu läsas.
+
+### Security
+- De flesta kända sårbarheterna i beroendena är borta. De som är kvar har ingen rättad version ännu och ligger i testverktyg eller i kod som appen inte använder.
+
 ## [0.5.0] - 2026-09-25
 
 ### Added

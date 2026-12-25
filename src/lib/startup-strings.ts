@@ -31,6 +31,13 @@ export const STARTUP_TIPS: readonly string[] = [
  * entry simply shows a tip instead.
  */
 export const RELEASE_NOTES: Readonly<Record<string, readonly string[]>> = {
+  '0.6.0': [
+    'En ny och bättre AI-modell på cirka 6,1 GB behöver laddas ner innan du kan använda zonerna.',
+    'Anonymisera missar färre namn än förut, men läs alltid igenom resultatet innan du delar det.',
+    'Körde du Snabb eller Stor är du nu tillbaka på Smart. Ladda ner den nya modellen i inställningarna.',
+    'De gamla modellerna ligger kvar på disken. Appen raderar dem inte.',
+    'Låsta PDF:er som går att öppna utan lösenord kan nu läsas.',
+  ],
   '0.5.0': [
     'Uppdateringar startar nu om appen direkt på den nya versionen.',
     'Nedladdningen av AI-modellen klarar långsamma uppkopplingar och fastnar inte längre efter Avbryt.',

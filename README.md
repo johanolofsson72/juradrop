@@ -64,7 +64,7 @@ Några detaljer som är bra att känna till:
 - **Resultatformatet följer indataformatet** där det går: `.txt` in ger `.txt` ut, `.md` in bevarar Markdown-strukturen. `.rtf` och `.odt` sparas alltid som `.docx`-sidofil, eftersom ingen ren Rust-skrivare finns för de formaten.
 - **Långa dokument bearbetas i delar.** En 100-sidig dom sammanfattas i sin helhet — zonen visar "Bearbetar del i av n…" och väver sedan ihop delarna.
 - **Anonymisera ersätter personnummer, telefonnummer och e-post med regler, inte AI.** Strukturerade personuppgifter byts ut deterministiskt innan modellen ens ser texten, så de kan inte läcka igenom. Modellen hanterar bara namn och friare adresstext, och en automatisk PII-koll flaggar eventuella rester i resultatet.
-- **Modellval i inställningarna:** Snabb, Smart eller Stor. Standardvalet är Smart (`gemma3:4b`). Snabb och Stor laddas ner direkt från panelen när du vill ha dem.
+- **Modellval i inställningarna:** Snabb, Smart eller Stor. Standardvalet är Smart (`gemma4:e4b-it-qat`). Snabb och Stor laddas ner direkt från panelen när du vill ha dem.
 - **Felen är ärliga och på svenska.** Krypterade PDF:er, bildbaserade PDF:er utan textlager och korrupta filer ger tydliga felmeddelanden i stället för att tyst misslyckas. Apple Pages-filer stöds inte (moderna Pages sparar i ett oläsbart format), och appen säger det rakt ut: `Pages-filer stöds inte — exportera till Word eller PDF först`.
 - **Kraschar AI-motorn startas den om automatiskt en gång.** Vid en andra krasch visas `AI-motorn svarar inte. Starta om JuraDrop.` — aldrig en stack trace.
 - Zoner vars resultat kräver extra granskning (Anonymisera, Förenkla, Generera och de tre studiemetod-zonerna) har en varningstext om AI-modellens begränsningar.
@@ -82,7 +82,7 @@ Releasekedjan är automatiserad: GitHub Actions bygger en universal `.app` (Appl
 1. Hämta `JuraDrop_x.y.z_universal.dmg` från [Releases](https://github.com/johanolofsson72/juradrop/releases/latest).
 2. Öppna DMG-filen genom att dubbelklicka — ingen Gatekeeper-varning, appen är signerad och notariserad av Apple.
 3. Dra `JuraDrop.app` till `Program`.
-4. Starta appen. Vid första start laddas en AI-modell (cirka 3,3 GB) ner från `ollama.com` — det är enda gången appen behöver internet för något annat än uppdateringskollen.
+4. Starta appen. Vid första start laddas en AI-modell (cirka 6,1 GB) ner från `ollama.com` — det är enda gången appen behöver internet för något annat än uppdateringskollen.
 5. Klart — dra ett dokument till en zon.
 
 ## Auto-updater
@@ -166,7 +166,7 @@ Then push the tag and start **Actions → release → Run workflow** (`tag = v0.
 - **Tauri 2.x** — Rust core + WKWebView UI
 - **React 18 + TypeScript + Tailwind + shadcn/ui** — frontend
 - **Ollama** (bundled as Tauri sidecar) — local LLM runtime
-- **Default model**: `gemma3:4b` (Smart tier; Snabb is `llama3.2:1b`, Stor is `gemma3:12b`)
+- **Default model**: `gemma4:e4b-it-qat` (Smart tier; Snabb is `gemma4:e2b-it-qat`, Stor is `gemma4:12b-it-qat`)
 
 See [`PROJECT-BRIEF.md`](PROJECT-BRIEF.md) for the full architecture and [`/.specify/memory/constitution.md`](.specify/memory/constitution.md) for the project's nine governing principles.
 

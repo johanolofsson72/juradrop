@@ -1,7 +1,7 @@
 // T042 — full sidecar → generate round-trip integration test
 // (spec 002 / US3 / FC-008 / research.md R-009).
 //
-// Marked `#[ignore]` so `cargo test` stays fast — loading `gemma3:4b`
+// Marked `#[ignore]` so `cargo test` stays fast — loading `gemma4:e4b-it-qat`
 // takes 5–30 s even on warm cache, and the spec is explicit that
 // normal test runs MUST not depend on the model being present. Run
 // this test explicitly:
@@ -9,7 +9,7 @@
 //     cargo test --test sidecar_roundtrip -- --ignored --nocapture
 //
 // Acceptance per T042: spawn the bundled Ollama, wait_ready, assert
-// `gemma3:4b` is locally present (skip cleanly if not), send the
+// `gemma4:e4b-it-qat` is locally present (skip cleanly if not), send the
 // hardcoded prompt "Säg hej.", assert a non-empty response within
 // 30 s, tear the sidecar down.
 //
@@ -30,7 +30,7 @@ use juradrop_lib::sidecar::manager::OllamaSidecar;
 use juradrop_lib::sidecar::status::SidecarStatus;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
-const DEFAULT_MODEL: &str = "gemma3:4b";
+const DEFAULT_MODEL: &str = "gemma4:e4b-it-qat";
 
 /// Detect a pre-existing Ollama on 11434 — the round-trip test cannot
 /// proceed if a foreign instance owns the port, because we'd be
@@ -81,19 +81,19 @@ fn stage_ollama_binary() {
 }
 
 /// FC-008 — full round-trip: spawn → wait_ready → generate → stop.
-/// Asserts a non-empty Swedish-ish response from `gemma3:4b` within
+/// Asserts a non-empty Swedish-ish response from `gemma4:e4b-it-qat` within
 /// 30 s of issuing the `generate` call. The wall-clock budget covers
 /// model load (cold ≤ 30 s on M-series per spec SC-004).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// HARDWARE: needs the bundled Ollama to spawn + gemma3:4b locally cached
+// HARDWARE: needs the bundled Ollama to spawn + gemma4:e4b-it-qat locally cached
 // (5–30s model load). The only genuinely hardware-bound test after the
 // spec-013 un-ignore audit (US3 / FR-013 / SC-004). Run explicitly:
 //   cargo test --test sidecar_roundtrip -- --ignored
-#[ignore = "HARDWARE: requires bundled Ollama + gemma3:4b locally cached"]
-async fn sidecar_roundtrip_gemma3_4b() {
+#[ignore = "HARDWARE: requires bundled Ollama + gemma4:e4b-it-qat locally cached"]
+async fn sidecar_roundtrip_default_model() {
     if existing_ollama_responding().await {
         eprintln!(
-            "[T042] skipping sidecar_roundtrip_gemma3_4b — port 11434 is held by \
+            "[T042] skipping sidecar_roundtrip_default_model — port 11434 is held by \
              another Ollama. Stop it and re-run; otherwise the round-trip would \
              hit that instance, not the one our manager spawned."
         );

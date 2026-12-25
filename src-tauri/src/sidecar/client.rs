@@ -43,7 +43,7 @@ pub enum ClientError {
 pub enum PullEvent {
     /// `completed`/`total` are the raw byte counts from the pull stream.
     /// Spec 008's bundled flow reads only `percent`; spec 027's tier
-    /// download uses the bytes to render "5,0 / 8,1 GB". `total == 0`
+    /// download uses the bytes to render "5,0 / 7,2 GB". `total == 0`
     /// never reaches here (filtered in `into_event`).
     Progress {
         percent: u8,

@@ -68,7 +68,7 @@ async fn pull_with_mid_stream_error_line_surfaces_failed_event_and_err() {
     let client = OllamaClient::with_base_url(server.uri());
     let (events, cb) = event_collector();
 
-    let result = tokio::time::timeout(Duration::from_secs(5), client.pull("gemma3:4b", cb))
+    let result = tokio::time::timeout(Duration::from_secs(5), client.pull("gemma4:e4b-it-qat", cb))
         .await
         .expect("pull must not hang on a mid-stream error");
 
@@ -133,7 +133,7 @@ async fn pull_with_truncated_final_line_returns_err_without_hanging() {
     let client = OllamaClient::with_base_url(server.uri());
     let (_, cb) = event_collector();
 
-    let result = tokio::time::timeout(Duration::from_secs(5), client.pull("gemma3:4b", cb))
+    let result = tokio::time::timeout(Duration::from_secs(5), client.pull("gemma4:e4b-it-qat", cb))
         .await
         .expect("pull must not hang on a truncated stream");
 
@@ -173,9 +173,12 @@ async fn pull_can_be_reinvoked_cleanly_after_a_failed_call() {
 
     let bad_client = OllamaClient::with_base_url(bad_server.uri());
     let (_, bad_cb) = event_collector();
-    let first = tokio::time::timeout(Duration::from_secs(5), bad_client.pull("gemma3:4b", bad_cb))
-        .await
-        .expect("first pull must not hang");
+    let first = tokio::time::timeout(
+        Duration::from_secs(5),
+        bad_client.pull("gemma4:e4b-it-qat", bad_cb),
+    )
+    .await
+    .expect("first pull must not hang");
     assert!(matches!(first, Err(ClientError::Http(_))));
 
     // Second server emits a clean success stream. A fresh client
@@ -203,7 +206,7 @@ async fn pull_can_be_reinvoked_cleanly_after_a_failed_call() {
     let (events, good_cb) = event_collector();
     let second = tokio::time::timeout(
         Duration::from_secs(5),
-        good_client.pull("gemma3:4b", good_cb),
+        good_client.pull("gemma4:e4b-it-qat", good_cb),
     )
     .await
     .expect("second pull must not hang");
@@ -235,7 +238,7 @@ async fn same_client_handles_failure_then_success_without_state_leak() {
     // Single client points at the bad server first.
     let client = OllamaClient::with_base_url(bad_server.uri());
     let (_, cb1) = event_collector();
-    let first = client.pull("gemma3:4b", cb1).await;
+    let first = client.pull("gemma4:e4b-it-qat", cb1).await;
     assert!(matches!(first, Err(ClientError::Http(_))));
 
     // Now point a fresh client at a good server — confirms the
@@ -252,7 +255,7 @@ async fn same_client_handles_failure_then_success_without_state_leak() {
 
     let client2 = OllamaClient::with_base_url(good_server.uri());
     let (events, cb2) = event_collector();
-    let second = client2.pull("gemma3:4b", cb2).await;
+    let second = client2.pull("gemma4:e4b-it-qat", cb2).await;
     second.expect("second pull on a fresh client must succeed");
     assert!(matches!(
         events.lock().unwrap().last(),
@@ -275,9 +278,12 @@ async fn pull_rejects_an_unterminated_oversized_line() {
 
     let client = OllamaClient::with_base_url(server.uri());
     let (events, cb) = event_collector();
-    let result = tokio::time::timeout(Duration::from_secs(10), client.pull("gemma3:4b", cb))
-        .await
-        .expect("must not hang");
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        client.pull("gemma4:e4b-it-qat", cb),
+    )
+    .await
+    .expect("must not hang");
     match result {
         Err(ClientError::Http(msg)) => assert!(msg.contains("too long"), "{msg}"),
         other => panic!("expected line-too-long Err, got {other:?}"),

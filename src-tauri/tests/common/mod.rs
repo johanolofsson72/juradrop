@@ -67,7 +67,7 @@ pub async fn run_zone_pipeline_checked(
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": mock_response,
             "done": true,
         })))
@@ -95,7 +95,7 @@ pub async fn run_zone_pipeline_checked(
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )
@@ -252,7 +252,7 @@ impl Respond for SeqResponder {
 /// 200 OK /api/generate body with the given model response text.
 pub fn ok_generate(response: &str) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "model": "gemma3:4b",
+        "model": "gemma4:e4b-it-qat",
         "response": response,
         "done": true,
     }))
@@ -326,7 +326,7 @@ impl ChunkedSetup {
                 self.app.handle().clone(),
                 self.client.clone(),
                 true,
-                "gemma3:4b",
+                "gemma4:e4b-it-qat",
                 vec![self.source.clone()],
                 instruction,
             )

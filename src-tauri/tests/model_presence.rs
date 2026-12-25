@@ -19,7 +19,7 @@ use juradrop_lib::sidecar::client::OllamaClient;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const DEFAULT_MODEL: &str = "gemma3:4b";
+const DEFAULT_MODEL: &str = "gemma4:e4b-it-qat";
 
 fn model_present(tags: &[String]) -> bool {
     tags.iter().any(|t| t == DEFAULT_MODEL)
@@ -34,7 +34,7 @@ async fn list_tags_detects_default_model_when_present() {
         .and(path("/api/tags"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "models": [
-                { "name": "gemma3:4b", "size": 3_300_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
+                { "name": "gemma4:e4b-it-qat", "size": 3_300_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
                 { "name": "llama3.2:3b", "size": 2_100_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
             ],
         })))
@@ -45,7 +45,7 @@ async fn list_tags_detects_default_model_when_present() {
     let tags = client.list_tags().await.expect("list_tags ok");
 
     assert_eq!(tags.len(), 2);
-    assert!(tags.contains(&"gemma3:4b".to_string()));
+    assert!(tags.contains(&"gemma4:e4b-it-qat".to_string()));
     assert!(
         model_present(&tags),
         "default model should be detected as present"
@@ -74,7 +74,7 @@ async fn list_tags_detects_default_model_when_absent() {
     let tags = client.list_tags().await.expect("list_tags ok");
 
     assert_eq!(tags.len(), 2);
-    assert!(!tags.contains(&"gemma3:4b".to_string()));
+    assert!(!tags.contains(&"gemma4:e4b-it-qat".to_string()));
     assert!(
         !model_present(&tags),
         "default model should be detected as absent"
@@ -105,11 +105,11 @@ async fn list_tags_returns_empty_when_no_models_pulled() {
 }
 
 /// Edge case: tags response includes models with `:latest` and other
-/// tag suffixes. The presence check is strict equality on `gemma3:4b`
-/// — `gemma3:latest` does NOT match (the spec.allium
+/// tag suffixes. The presence check is strict equality on `gemma4:e4b-it-qat`
+/// — `gemma4:latest` does NOT match (the spec.allium
 /// `ModelArtifact::TagIsDefault` invariant pins the exact tag). This
 /// catches a future refactor that loosens the comparison to
-/// `starts_with("gemma3")` or similar.
+/// `starts_with("gemma4")` or similar.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn presence_check_is_exact_tag_match_not_prefix() {
     let server = MockServer::start().await;
@@ -117,8 +117,8 @@ async fn presence_check_is_exact_tag_match_not_prefix() {
         .and(path("/api/tags"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "models": [
-                { "name": "gemma3:latest", "size": 3_300_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
-                { "name": "gemma3:9b", "size": 6_000_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
+                { "name": "gemma4:latest", "size": 3_300_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
+                { "name": "gemma4:31b", "size": 6_000_000_000u64, "modified_at": "2026-05-01T00:00:00Z" },
             ],
         })))
         .mount(&server)
@@ -129,6 +129,6 @@ async fn presence_check_is_exact_tag_match_not_prefix() {
 
     assert!(
         !model_present(&tags),
-        "gemma3:latest must not satisfy the gemma3:4b presence check"
+        "gemma4:latest must not satisfy the gemma4:e4b-it-qat presence check"
     );
 }

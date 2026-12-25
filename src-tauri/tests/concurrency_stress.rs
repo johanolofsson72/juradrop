@@ -72,7 +72,7 @@ async fn run_one(zone: ZoneId, fixture_name: &'static str) -> RunResult {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": response,
             "done": true,
         })))
@@ -96,7 +96,7 @@ async fn run_one(zone: ZoneId, fixture_name: &'static str) -> RunResult {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )

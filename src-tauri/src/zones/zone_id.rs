@@ -186,7 +186,7 @@ impl ZoneId {
         }
     }
 
-    /// FR-006 — per-zone Swedish system prompt sent to gemma3:4b.
+    /// FR-006 — per-zone Swedish system prompt sent to the active model.
     pub fn system_prompt(self) -> &'static str {
         match self {
             ZoneId::Sammanfatta => SAMMANFATTA_SYSTEM_PROMPT,

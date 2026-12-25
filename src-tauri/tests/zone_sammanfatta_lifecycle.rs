@@ -60,7 +60,7 @@ async fn drop_docx_writes_sidecar_and_leaves_source_byte_identical() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": swedish_summary,
             "done": true,
         })))
@@ -92,7 +92,7 @@ async fn drop_docx_writes_sidecar_and_leaves_source_byte_identical() {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )
@@ -126,7 +126,7 @@ async fn drop_docx_writes_sidecar_and_leaves_source_byte_identical() {
         "sidecar missing FR-005a header; got: {:?}",
         extracted.raw.as_inner()
     );
-    assert!(extracted.raw.as_inner().contains("gemma3:4b"));
+    assert!(extracted.raw.as_inner().contains("gemma4:e4b-it-qat"));
     assert!(extracted.raw.as_inner().contains("juridisk tvist"));
 
     // 7. Source is byte-identical (FR-024 / SC-004).
@@ -161,7 +161,7 @@ async fn disabled_zone_rejects_drop_without_calling_model() {
         handle,
         client,
         false,
-        "gemma3:4b",
+        "gemma4:e4b-it-qat",
         vec![source.clone()],
         None,
     )
@@ -198,7 +198,7 @@ async fn non_docx_drop_emits_invalid_format_and_does_not_call_model() {
         handle,
         client,
         true,
-        "gemma3:4b",
+        "gemma4:e4b-it-qat",
         vec![fake_pdf.clone()],
         None,
     )
@@ -225,7 +225,7 @@ async fn drop_with_exotic_chars_in_path_produces_correctly_named_sidecar() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": "Kort sammanfattning.",
             "done": true,
         })))
@@ -263,7 +263,7 @@ async fn drop_with_exotic_chars_in_path_produces_correctly_named_sidecar() {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )
@@ -345,7 +345,7 @@ async fn dispatch_failure_leaves_no_sidecar_on_disk() {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )
@@ -409,8 +409,15 @@ async fn multi_file_drop_emits_multiple_files_failure() {
     let b = dir.path().join("b.docx");
     std::fs::copy(&a, &b).unwrap();
 
-    zone.handle_drop(handle, client, true, "gemma3:4b", vec![a.clone(), b], None)
-        .await;
+    zone.handle_drop(
+        handle,
+        client,
+        true,
+        "gemma4:e4b-it-qat",
+        vec![a.clone(), b],
+        None,
+    )
+    .await;
 
     tokio::time::sleep(Duration::from_millis(200)).await;
     let sidecar = a.parent().unwrap().join("ruling.sammanfatta.docx");

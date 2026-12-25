@@ -82,7 +82,11 @@ fn model_id_strings_never_hardcoded_in_frontend() {
     // Walk src/ for .ts and .tsx files; assert none of the three model
     // IDs appear. The Rust `tier_map::ModelTier::model_id()` is the
     // single source of truth.
-    let needles = ["llama3.2:1b", "gemma3:4b", "gemma3:12b"];
+    let needles = [
+        "gemma4:e2b-it-qat",
+        "gemma4:e4b-it-qat",
+        "gemma4:12b-it-qat",
+    ];
     let frontend_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src");
     let mut violations = Vec::new();
     walk_for_strings(&frontend_root, &needles, &["ts", "tsx"], &mut violations);

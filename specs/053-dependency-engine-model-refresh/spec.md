@@ -35,3 +35,34 @@
 ## Scenarios
 
 No new user-facing scenario. Existing first-run, zone, tier-download and update scenarios are re-verified against the new engine and models.
+
+## Held back
+
+| Package | Why |
+|---|---|
+| ESLint 10 | `eslint-plugin-react` supports up to 9.7 |
+| TypeScript 7 | `typescript-eslint` supports below 6.1 |
+| lopdf 0.48 | `pdf-extract` 0.12 needs 0.42 |
+| zip 8.6 (transitive) | `docx-rs` 0.4.22 is the latest release and pins it |
+
+## Remaining advisories
+
+- npm: 3 moderate, all `minimatch` through Stryker. Development only, no fixed release.
+- cargo: 8 in `zip` 8.6.0 through `docx-rs`. `docx-rs` calls none of `extract()`, the stream reader or decryption (source search of 0.4.22). No fixed release of `docx-rs`.
+
+## Model comparison
+
+Measured on an M2 Max with Ollama 0.40.26, the app's prompts, `num_ctx` 8192, reasoning off. "Names left" counts runs with at least one personal or company name left in, over 10 runs on 3 synthetic documents. "Pinned" is the rise in wired memory during generation.
+
+| Model | Download | Names left | Pinned | Notes |
+|---|---|---|---|---|
+| `llama3.2:1b` (old Snabb) | 1.3 GB | 5 | - | 2 endless generations in 10 runs; often drops contact details |
+| `gemma3:4b` (old Smart) | 3.4 GB | 10 | 4.6 GB | good at everything else |
+| `gemma3:12b` (old Stor) | 8.2 GB | 3 | - | |
+| `qwen3.5:2b-q4_K_M` | 1.9 GB | 9 | - | 6 of 8 contact details |
+| `qwen3.5:4b-q4_K_M` | 3.4 GB | 9 | - | endless generation in Generera |
+| `gemma4:e2b-it-qat` (**Snabb**) | 4.3 GB | 7 | 3.3 GB | at most one name per run |
+| `gemma4:e4b-it-qat` (**Smart**) | 6.1 GB | 3 | 5.1 GB | at most one name per run |
+| `gemma4:12b-it-qat` (**Stor**) | 7.2 GB | 2 | 9.2 GB | at most one name per run |
+
+Not tested on an 8 GB Mac or on macOS older than 27.

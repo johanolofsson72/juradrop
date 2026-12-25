@@ -61,7 +61,7 @@ async fn generate_round_trips_xss_control_bytes_and_emoji_without_panic() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": evil_response,
             "done": true,
         })))
@@ -70,7 +70,7 @@ async fn generate_round_trips_xss_control_bytes_and_emoji_without_panic() {
 
     let client = OllamaClient::with_base_url(server.uri());
     let result = client
-        .generate("gemma3:4b", Redacted::new(evil_prompt.to_string()))
+        .generate("gemma4:e4b-it-qat", Redacted::new(evil_prompt.to_string()))
         .await;
 
     let got = result.expect("generate should succeed for arbitrary text content");
@@ -92,14 +92,14 @@ async fn generate_against_missing_model_returns_graceful_error() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
-            "error": "model 'gemma3:4b' not found, try pulling it first",
+            "error": "model 'gemma4:e4b-it-qat' not found, try pulling it first",
         })))
         .mount(&server)
         .await;
 
     let client = OllamaClient::with_base_url(server.uri());
     let result = client
-        .generate("gemma3:4b", Redacted::new("Säg hej.".to_string()))
+        .generate("gemma4:e4b-it-qat", Redacted::new("Säg hej.".to_string()))
         .await;
 
     match result {
@@ -121,7 +121,7 @@ async fn generate_with_empty_response_string_returns_empty_response_error() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": "",
             "done": true,
         })))
@@ -130,7 +130,7 @@ async fn generate_with_empty_response_string_returns_empty_response_error() {
 
     let client = OllamaClient::with_base_url(server.uri());
     let result = client
-        .generate("gemma3:4b", Redacted::new("Säg hej.".to_string()))
+        .generate("gemma4:e4b-it-qat", Redacted::new("Säg hej.".to_string()))
         .await;
 
     match result {

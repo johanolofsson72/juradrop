@@ -2,8 +2,8 @@
 //
 // Replaces the spec-010 stub (`trigger_tier_download` emitted an event that
 // the dead `subscribeTierDownloadRequested` listener never consumed). This
-// module drives a REAL `/api/pull` for a non-bundled tier (Snabb
-// `llama3.2:1b`, Stor `gemma3:12b`) with streaming progress, an honest
+// module drives a REAL `/api/pull` for a non-bundled tier (Snabb,
+// Stor) with streaming progress, an honest
 // categorised failure state, retry, and cancel.
 //
 // It runs INDEPENDENTLY of the spec-008 bundled-model flow

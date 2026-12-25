@@ -286,7 +286,7 @@ describe('SammanfattaZone', () => {
       },
       {
         variant: 'fel_disk_full',
-        expected: 'Inte tillräckligt med diskutrymme. Frigör minst 4 GB.',
+        expected: 'Inte tillräckligt med diskutrymme. Frigör minst 8 GB.',
       },
       {
         variant: 'fel_modellnedladdning_avbroten',

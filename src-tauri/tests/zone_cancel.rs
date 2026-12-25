@@ -71,7 +71,7 @@ async fn cancel_mid_inference_leaves_no_sidecar_and_source_byte_identical() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(serde_json::json!({
-                    "model": "gemma3:4b",
+                    "model": "gemma4:e4b-it-qat",
                     "response": "Detta svar borde aldrig synas — vi avbröt först.",
                     "done": true,
                 }))
@@ -102,7 +102,7 @@ async fn cancel_mid_inference_leaves_no_sidecar_and_source_byte_identical() {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )

@@ -372,7 +372,7 @@ mod tests {
         let bytes =
             build_summary_doc(ZoneId::Sammanfatta, &fake_source(), "Hej.", false, false).unwrap();
         let extracted = extract_text_from_bytes(&bytes).unwrap();
-        assert!(extracted.raw.as_inner().contains("gemma3:4b"));
+        assert!(extracted.raw.as_inner().contains("gemma4:e4b-it-qat"));
         assert!(extracted
             .raw
             .as_inner()

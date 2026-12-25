@@ -2,10 +2,13 @@
 //
 // Single source of truth. Clarification Q1 pinned the three model IDs;
 // they live HERE and nowhere else in the codebase. A grep test in
-// settings_invariants.rs asserts that no `llama3.2:1b`, `gemma3:4b`,
-// or `gemma3:12b` literal appears in `src/**` (TypeScript). The Rust
-// side may reference them in `commands.rs` (legacy `DEFAULT_MODEL`
-// for back-compat) and in this file — nowhere else.
+// settings_invariants.rs asserts that no `gemma4:e2b-it-qat`, `gemma4:e4b-it-qat`,
+// or `gemma4:12b-it-qat` literal appears in `src/**` (TypeScript). The Rust
+// side derives `DEFAULT_MODEL` from this file.
+//
+// Spec 053 re-evaluated the pins on the app's own prompts: all three are
+// quantization-aware-trained Gemma 4 GGUF builds. Pin explicit GGUF tags; the
+// bundled engine ships without the MLX libraries.
 //
 // `model_id()` is `const` because every dispatch reads it on the hot
 // path; folding the match at compile time matters.
@@ -23,17 +26,17 @@ pub enum ModelTier {
 impl ModelTier {
     pub const fn model_id(self) -> &'static str {
         match self {
-            ModelTier::Snabb => "llama3.2:1b",
-            ModelTier::Smart => "gemma3:4b",
-            ModelTier::Stor => "gemma3:12b",
+            ModelTier::Snabb => "gemma4:e2b-it-qat",
+            ModelTier::Smart => "gemma4:e4b-it-qat",
+            ModelTier::Stor => "gemma4:12b-it-qat",
         }
     }
 
     pub const fn size_badge(self) -> &'static str {
         match self {
-            ModelTier::Snabb => "~1.3 GB",
-            ModelTier::Smart => "~3.3 GB",
-            ModelTier::Stor => "~8.1 GB",
+            ModelTier::Snabb => "~4.3 GB",
+            ModelTier::Smart => "~6.1 GB",
+            ModelTier::Stor => "~7.2 GB",
         }
     }
 
@@ -46,16 +49,16 @@ mod tests {
 
     #[test]
     fn model_id_pinned_per_clarification_q1() {
-        assert_eq!(ModelTier::Snabb.model_id(), "llama3.2:1b");
-        assert_eq!(ModelTier::Smart.model_id(), "gemma3:4b");
-        assert_eq!(ModelTier::Stor.model_id(), "gemma3:12b");
+        assert_eq!(ModelTier::Snabb.model_id(), "gemma4:e2b-it-qat");
+        assert_eq!(ModelTier::Smart.model_id(), "gemma4:e4b-it-qat");
+        assert_eq!(ModelTier::Stor.model_id(), "gemma4:12b-it-qat");
     }
 
     #[test]
     fn size_badges_pinned_per_clarification_q3() {
-        assert_eq!(ModelTier::Snabb.size_badge(), "~1.3 GB");
-        assert_eq!(ModelTier::Smart.size_badge(), "~3.3 GB");
-        assert_eq!(ModelTier::Stor.size_badge(), "~8.1 GB");
+        assert_eq!(ModelTier::Snabb.size_badge(), "~4.3 GB");
+        assert_eq!(ModelTier::Smart.size_badge(), "~6.1 GB");
+        assert_eq!(ModelTier::Stor.size_badge(), "~7.2 GB");
     }
 
     #[test]
@@ -71,21 +74,13 @@ mod tests {
         assert_eq!(ModelTier::default(), ModelTier::Smart);
     }
 
-    #[test]
-    fn smart_model_id_matches_legacy_default_model_constant() {
-        // GAP guard: Smart must equal `sidecar::commands::DEFAULT_MODEL`
-        // so the snapshot-aware dispatch path produces the same output
-        // bytes as the old hard-coded path for the same input.
-        assert_eq!(ModelTier::Smart.model_id(), "gemma3:4b");
-    }
-
     /// Spec 050 FR-006 — the frontend's single download-size constant
     /// (src/lib/model-download.ts) and the wizard copy must say the same
     /// size as the Smart badge. They drifted before: the wizard said
-    /// "cirka 2 GB" and the ETA assumed 2 GiB for a ~3.3 GB pull.
+    /// "cirka 2 GB" and the ETA assumed 2 GiB for a ~6.1 GB pull.
     #[test]
     fn frontend_download_size_matches_the_smart_badge() {
-        let badge = ModelTier::Smart.size_badge(); // "~3.3 GB"
+        let badge = ModelTier::Smart.size_badge(); // "~6.1 GB"
         let swedish = badge.trim_start_matches('~').replace('.', ",");
         let ts = include_str!("../../../src/lib/model-download.ts");
         assert!(

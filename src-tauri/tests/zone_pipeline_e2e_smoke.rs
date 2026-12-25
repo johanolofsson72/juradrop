@@ -27,7 +27,7 @@ async fn e2e_smoke_seam_routes_new_client_to_mock() {
     Mock::given(method("POST"))
         .and(path("/api/generate"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "model": "gemma3:4b",
+            "model": "gemma4:e4b-it-qat",
             "response": "Sammanfattning: dokumentet rör ett hyresavtal.",
             "done": true,
         })))
@@ -68,7 +68,7 @@ async fn e2e_smoke_seam_routes_new_client_to_mock() {
             handle,
             client,
             true,
-            "gemma3:4b",
+            "gemma4:e4b-it-qat",
             vec![source.clone()],
             None,
         )

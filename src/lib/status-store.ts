@@ -132,7 +132,7 @@ export function statusMessage(status: AppStatus): string {
     case 'fel_porten_upptagen':
       return 'Ett annat AI-program använder anslutningen. Stäng det och starta om JuraDrop.';
     case 'fel_disk_full':
-      return 'Inte tillräckligt med diskutrymme. Frigör minst 4 GB.';
+      return 'Inte tillräckligt med diskutrymme. Frigör minst 8 GB.';
     case 'fel_modellnedladdning_avbroten':
       return 'Modellnedladdningen avbröts. Försök igen.';
     case 'fel_ovantat':

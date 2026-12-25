@@ -103,12 +103,12 @@ describe('useProgressEstimate — rolling-window estimator', () => {
     expect(result.current.lastPct).toBe(73);
   });
 
-  it('exposes the real ~3.3 GB default-model size as totalByteCount (spec 050 FR-006)', () => {
+  it('exposes the real ~6.1 GB default-model size as totalByteCount (spec 050 FR-006)', () => {
     // Was 2 GiB — under-stated the default-model pull by ~40 %, so the byte
     // counter and ETA were wrong. Pinned to the literal so a drift in the
     // shared constant is caught too.
     const { result } = renderHook(() => useProgressEstimate());
-    expect(result.current.totalByteCount).toBe(3_300_000_000);
+    expect(result.current.totalByteCount).toBe(6_100_000_000);
   });
 });
 

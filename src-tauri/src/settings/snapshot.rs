@@ -80,6 +80,21 @@ impl SettingsState {
     pub fn active_model_id(&self) -> &'static str {
         self.inner.read().model_tier.model_id()
     }
+
+    /// Return to Smart when the chosen tier's model is not among
+    /// `installed`. A release that changes the pins leaves Snabb and Stor
+    /// users on a model they never downloaded, and every drop would fail.
+    /// Smart is safe: the first-run flow downloads it. Returns the snapshot
+    /// to persist when the tier changed.
+    pub fn fall_back_to_installed(&self, installed: &[String]) -> Option<SettingsSnapshot> {
+        let mut snapshot = self.inner.write();
+        let tier = snapshot.model_tier;
+        if tier == ModelTier::Smart || installed.iter().any(|m| m == tier.model_id()) {
+            return None;
+        }
+        snapshot.model_tier = ModelTier::Smart;
+        Some(snapshot.clone())
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +106,39 @@ mod tests {
         let s = SettingsSnapshot::default();
         assert_eq!(s.schema_version, SchemaVersion::V1);
         assert_eq!(s.model_tier, ModelTier::Smart);
+    }
+
+    fn state_with(tier: ModelTier) -> SettingsState {
+        SettingsState::new(SettingsSnapshot {
+            model_tier: tier,
+            ..SettingsSnapshot::default()
+        })
+    }
+
+    #[test]
+    fn tier_without_its_model_falls_back_to_smart() {
+        let old_pins = ["llama3.2:1b".to_string(), "gemma3:12b".to_string()];
+        for tier in [ModelTier::Snabb, ModelTier::Stor] {
+            let state = state_with(tier);
+            let changed = state.fall_back_to_installed(&old_pins).expect("changed");
+            assert_eq!(changed.model_tier, ModelTier::Smart);
+            assert_eq!(state.active_model_id(), ModelTier::Smart.model_id());
+        }
+    }
+
+    #[test]
+    fn installed_tier_and_smart_are_left_alone() {
+        for tier in ModelTier::ALL {
+            let state = state_with(tier);
+            let installed = [tier.model_id().to_string()];
+            assert_eq!(state.fall_back_to_installed(&installed), None);
+            assert_eq!(state.snapshot().model_tier, tier);
+        }
+        // Smart missing is the first-run flow's job, not a tier change.
+        assert_eq!(
+            state_with(ModelTier::Smart).fall_back_to_installed(&[]),
+            None
+        );
     }
 
     #[test]

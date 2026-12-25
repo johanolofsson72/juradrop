@@ -1,12 +1,12 @@
 // Spec 018 — real-Ollama slow suite.
 //
-// Runs ONE real `gemma3:4b` inference per zone against a local Ollama on
+// Runs ONE real `gemma4:e4b-it-qat` inference per zone against a local Ollama on
 // the committed spec-013 fixtures, asserting shape/presence (sidecar
 // created, non-empty, source byte-identical, disclaimer present for
 // disclaimer zones). Catches the regression class mocks can't: the Swedish
 // system prompts drifting, or a model upgrade changing output shape.
 //
-// HARDWARE: needs a running Ollama with gemma3:4b on 127.0.0.1:11434.
+// HARDWARE: needs a running Ollama with gemma4:e4b-it-qat on 127.0.0.1:11434.
 // Skips cleanly (eprintln + return) when absent, so it never fails a run
 // that lacks the model. Ignored by default; run explicitly:
 //   cargo test --test real_ollama_zones -- --ignored --nocapture
@@ -23,8 +23,12 @@ use sha2::{Digest, Sha256};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tempfile::TempDir;
 
-const OLLAMA_URL: &str = "http://127.0.0.1:11434";
-const MODEL: &str = "gemma3:4b";
+const MODEL: &str = "gemma4:e4b-it-qat";
+
+/// Another local Ollama can be targeted with `REAL_OLLAMA_URL`.
+fn ollama_url() -> String {
+    std::env::var("REAL_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".to_string())
+}
 
 fn zone_cases() -> Vec<(ZoneId, &'static str)> {
     vec![
@@ -57,12 +61,12 @@ fn sha256_of(p: &Path) -> [u8; 32] {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// HARDWARE: requires a running Ollama + gemma3:4b on 127.0.0.1:11434.
+// HARDWARE: requires a running Ollama + gemma4:e4b-it-qat on 127.0.0.1:11434.
 // Skips cleanly when absent. Slow (real inference per zone).
-#[ignore = "HARDWARE: requires running Ollama + gemma3:4b on 127.0.0.1:11434"]
+#[ignore = "HARDWARE: requires running Ollama + gemma4:e4b-it-qat on 127.0.0.1:11434"]
 async fn all_zones_real_inference_smoke() {
     std::env::set_var("JURADROP_SUPPRESS_OPEN", "1");
-    let probe = OllamaClient::with_base_url(OLLAMA_URL.to_string());
+    let probe = OllamaClient::with_base_url(ollama_url());
     match probe.list_tags().await {
         Ok(tags) if tags.iter().any(|t| t.starts_with(MODEL)) => {}
         Ok(tags) => {
@@ -70,7 +74,10 @@ async fn all_zones_real_inference_smoke() {
             return;
         }
         Err(e) => {
-            eprintln!("[spec-018] skipping — Ollama not responding at {OLLAMA_URL}: {e:?}");
+            eprintln!(
+                "[spec-018] skipping — Ollama not responding at {}: {e:?}",
+                ollama_url()
+            );
             return;
         }
     }
@@ -87,7 +94,7 @@ async fn all_zones_real_inference_smoke() {
         std::fs::copy(fixture(fixture_name), &source).expect("copy fixture");
         let sha_before = sha256_of(&source);
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(zone)
             .handle_drop(handle, client, true, MODEL, vec![source.clone()], None)
             .await;
@@ -163,12 +170,12 @@ async fn all_zones_real_inference_smoke() {
 /// threading. Hard assertions only where the guarantee is deterministic;
 /// model-quality outcomes are shape-checked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// HARDWARE: requires a running Ollama + gemma3:4b on 127.0.0.1:11434.
+// HARDWARE: requires a running Ollama + gemma4:e4b-it-qat on 127.0.0.1:11434.
 // Skips cleanly when absent. Slow (multiple real inferences).
-#[ignore = "HARDWARE: requires running Ollama + gemma3:4b on 127.0.0.1:11434"]
+#[ignore = "HARDWARE: requires running Ollama + gemma4:e4b-it-qat on 127.0.0.1:11434"]
 async fn manus_validation_real_model() {
     std::env::set_var("JURADROP_SUPPRESS_OPEN", "1");
-    let probe = OllamaClient::with_base_url(OLLAMA_URL.to_string());
+    let probe = OllamaClient::with_base_url(ollama_url());
     match probe.list_tags().await {
         Ok(tags) if tags.iter().any(|t| t.starts_with(MODEL)) => {}
         _ => {
@@ -210,7 +217,7 @@ async fn manus_validation_real_model() {
             }
         });
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(ZoneId::Sammanfatta)
             .handle_drop(handle, client, true, MODEL, vec![source.clone()], None)
             .await;
@@ -255,7 +262,7 @@ async fn manus_validation_real_model() {
         )
         .expect("write pii doc");
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(ZoneId::Anonymisera)
             .handle_drop(handle, client, true, MODEL, vec![source.clone()], None)
             .await;
@@ -302,7 +309,7 @@ async fn manus_validation_real_model() {
         )
         .expect("write kontakter doc");
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(ZoneId::Kontakter)
             .handle_drop(handle, client, true, MODEL, vec![source.clone()], None)
             .await;
@@ -343,7 +350,7 @@ async fn manus_validation_real_model() {
         )
         .expect("write citat doc");
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(ZoneId::TillEngelska)
             .handle_drop(
                 handle,
@@ -395,7 +402,7 @@ async fn manus_validation_real_model() {
         )
         .expect("write fokus doc");
 
-        let client = Arc::new(OllamaClient::with_base_url(OLLAMA_URL.to_string()));
+        let client = Arc::new(OllamaClient::with_base_url(ollama_url()));
         DropZone::new(ZoneId::Sammanfatta)
             .handle_drop(
                 handle,

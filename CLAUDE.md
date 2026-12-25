@@ -89,7 +89,7 @@ Core flow: **Drop document onto a themed zone → Ollama processes locally → s
 - **Tailwind CSS + shadcn/ui** — styling and component library
 - **TanStack Query** — sidecar communication
 - **Zustand** — local UI state
-- **Ollama** (bundled sidecar) — LLM runtime, default model `gemma3:4b` or `llama3.2:3b`
+- **Ollama** (bundled sidecar) — LLM runtime, default model `gemma4:e4b-it-qat` (pins live in `tier_map.rs`)
 - **Hosting**: N/A — GitHub Releases hosts signed DMG + updater manifest
 
 ### Integrations

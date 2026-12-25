@@ -38,7 +38,7 @@ fn dispatch_capture_is_immune_to_subsequent_tier_switch() {
         model_tier: ModelTier::Smart,
     });
     let captured: &'static str = state.active_model_id();
-    assert_eq!(captured, "gemma3:4b");
+    assert_eq!(captured, "gemma4:e4b-it-qat");
 
     // Mutate the snapshot — simulates a tier switch via set_model_tier.
     {
@@ -47,9 +47,9 @@ fn dispatch_capture_is_immune_to_subsequent_tier_switch() {
     }
 
     // The dispatcher's captured pointer is unchanged.
-    assert_eq!(captured, "gemma3:4b");
+    assert_eq!(captured, "gemma4:e4b-it-qat");
     // But a fresh read sees the new tier (the NEXT dispatch boundary).
-    assert_eq!(state.active_model_id(), "gemma3:12b");
+    assert_eq!(state.active_model_id(), "gemma4:12b-it-qat");
 }
 
 #[test]

@@ -15,12 +15,12 @@ Appen är signerad och granskad av Apple, så du ska inte få någon varning nä
 
 ## Första starten
 
-Första gången du öppnar appen behöver den hämta en AI-modell på cirka 3,3 GB. Välkomstsidan förklarar vad som händer. Tryck **Fortsätt** för att börja.
+Första gången du öppnar appen behöver den hämta en AI-modell på cirka 6,1 GB. Välkomstsidan förklarar vad som händer. Tryck **Fortsätt** för att börja.
 
 - Nedladdningen visar hur långt den har kommit och ungefär hur lång tid som återstår.
 - Har du en långsam uppkoppling tar det längre tid. Det gör inget, nedladdningen fortsätter så länge det kommer data.
 - Tappar du nätet står det **Väntar på nätverk…**. Kommer nätet inte tillbaka inom 90 sekunder avbryts nedladdningen och du kan trycka **Försök igen**.
-- Du behöver minst 4 GB ledigt på disken.
+- Du behöver minst 8 GB ledigt på disken.
 
 När modellen är nedladdad fungerar appen helt utan internet.
 
@@ -107,7 +107,7 @@ Uppdateringen kontrolleras med en digital signatur innan den installeras. Ingent
 | **Ett dokument i taget** | Släpp ett dokument åt gången på varje zon. |
 | **Vänta tills föregående dokument är klart** | Zonen arbetar redan. Vänta, eller tryck Avbryt. |
 | **AI-motorn svarade inte** | Försök igen. Hjälper det inte, starta om JuraDrop. |
-| **Inte tillräckligt med diskutrymme** | Frigör minst 4 GB och tryck Försök igen. |
+| **Inte tillräckligt med diskutrymme** | Frigör minst 8 GB och tryck Försök igen. |
 | **Modellnedladdningen avbröts** | Kontrollera nätet och tryck Försök igen. |
 | **Ett annat AI-program använder anslutningen** | Ett annat program upptar porten som AI-motorn behöver. Stäng det och starta om JuraDrop. (Har du redan Ollama igång använder JuraDrop den i stället.) |
 

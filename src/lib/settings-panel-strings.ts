@@ -60,9 +60,9 @@ export const SETTINGS_PANEL_STRINGS: Record<SettingsPanelStringKey, string> = {
   tier_snabb_helper: 'Snabbast och minst. Bra för korta texter.',
   tier_smart_helper: 'Standardvalet. Bra balans mellan fart och kvalitet.',
   tier_stor_helper: 'Bästa kvaliteten. Tar längre tid och mer plats på disken.',
-  tier_snabb_size: '~1.3 GB',
-  tier_smart_size: '~3.3 GB',
-  tier_stor_size: '~8.1 GB',
+  tier_snabb_size: '~4.3 GB',
+  tier_smart_size: '~6.1 GB',
+  tier_stor_size: '~7.2 GB',
   tier_ladda_ned_button: 'Ladda ned',
   tier_not_downloaded_badge: 'Inte nedladdad',
   // Spec 027 — on-demand tier download UI (humanizer-reviewed).

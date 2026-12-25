@@ -92,7 +92,7 @@ pub async fn get_tier_pull_state(
 }
 
 /// Spec 027 — start a REAL on-demand pull of a non-bundled tier's model
-/// (Snabb `llama3.2:1b`, Stor `gemma3:12b`). Replaces the spec-010 stub
+/// (Snabb, Stor). Replaces the spec-010 stub
 /// (`trigger_tier_download`) whose event was wired to nothing. Refuses
 /// honestly when the sidecar is not ready or a bundled first-run pull is
 /// active (FR-010), or when another tier is already downloading (FR-009).
@@ -151,13 +151,12 @@ pub async fn get_app_version(app: AppHandle) -> Result<String, String> {
 }
 
 /// Check whether a tier's underlying Ollama model is on disk.
-/// Smart (`gemma3:4b`) reuses the existing `ModelStatus::Ready` signal
+/// Smart reuses the existing `ModelStatus::Ready` signal
 /// because the spec 008 wizard is wired to track Smart specifically.
 /// Snabb and Stor are checked via direct sidecar list_tags() because
 /// the spec 008 status path only tracks the default model.
 async fn tier_is_pulled(sidecar: &tauri::State<'_, AppState>, tier: ModelTier) -> bool {
-    let target = tier.model_id();
-    if target == "gemma3:4b" {
+    if tier == ModelTier::Smart {
         // Fast path: spec 008 already tracks this one.
         return matches!(*sidecar.model_status.read(), ModelStatus::Ready);
     }
@@ -166,8 +165,23 @@ async fn tier_is_pulled(sidecar: &tauri::State<'_, AppState>, tier: ModelTier) -
     // so the panel renders the Ladda ned affordance — the user can
     // try again once the sidecar is up.
     match sidecar.client.list_tags().await {
-        Ok(tags) => tags.iter().any(|t| t == target),
+        Ok(tags) => tags.iter().any(|t| t == tier.model_id()),
         Err(_) => false,
+    }
+}
+
+/// Startup check: see [`SettingsState::fall_back_to_installed`]. A failed
+/// write is only logged, because the same check runs at the next start.
+pub(crate) fn fall_back_to_installed_tier(app: &AppHandle, installed: &[String]) {
+    let Some(settings) = app.try_state::<SettingsState>() else {
+        return;
+    };
+    let Some(changed) = settings.fall_back_to_installed(installed) else {
+        return;
+    };
+    eprintln!("[juradrop] the chosen tier's model is not installed; using Smart");
+    if let Err(e) = settings_file_path(app).and_then(|path| save(&path, &changed)) {
+        eprintln!("[juradrop] could not save the tier change: {e}");
     }
 }
 

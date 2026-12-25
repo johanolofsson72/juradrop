@@ -53,7 +53,7 @@ async fn sammanfatta_multi_chunk_covers_whole_document_with_num_ctx_and_framing(
     // AND the pinned model id (tier switches mid-run can't affect chunks).
     for b in &bodies {
         assert_eq!(b["options"]["num_ctx"], 8192, "missing/wrong num_ctx: {b}");
-        assert_eq!(b["model"], "gemma3:4b");
+        assert_eq!(b["model"], "gemma4:e4b-it-qat");
         assert_eq!(b["think"], false, "reasoning must be off on every call");
         let prompt = b["prompt"].as_str().expect("prompt string");
         // FR-007: DOKUMENT framing + anti-injection guard on EVERY pass.

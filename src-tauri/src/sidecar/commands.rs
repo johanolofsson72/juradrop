@@ -25,7 +25,7 @@ use crate::zones::ZoneId;
 
 /// Default model the PoC bundles. Spec 002 contracts/ollama-api-usage.md +
 /// spec.allium `ModelArtifact::TagIsDefault` invariant.
-pub(crate) const DEFAULT_MODEL: &str = "gemma3:4b";
+pub(crate) const DEFAULT_MODEL: &str = crate::settings::tier_map::ModelTier::Smart.model_id();
 
 /// GAP-8: extract the PullOnlyAfterConsent gate into a named, testable
 /// function. The runtime path in `after_sidecar_ready` calls this rather
@@ -50,9 +50,10 @@ pub fn should_trigger_bundled_pull(
 }
 
 /// Disk-space pre-check threshold — F2/F3, T047, spec.allium
-/// `minimum_disk_free_gb: 4`. Pull is refused if `statvfs` reports fewer
+/// `minimum_disk_free_gb`, raised from 4 to 7 with the ~6.1 GB
+/// Gemma 4 default (spec 053). Pull is refused if `statvfs` reports fewer
 /// available GiB at the app data root.
-const MIN_FREE_GB_FOR_PULL: u64 = 4;
+const MIN_FREE_GB_FOR_PULL: u64 = 7;
 
 /// Returns true if the app data root has at least `MIN_FREE_GB_FOR_PULL`
 /// GiB free. statvfs failures fail-open (returns true) — see disk_space.rs.
@@ -85,6 +86,7 @@ pub async fn after_sidecar_ready(app: AppHandle, state: AppState) {
             } else {
                 ModelStatus::NotPresent
             };
+            crate::settings::commands::fall_back_to_installed_tier(&app, &tags);
             let _ = app.emit("juradrop://status", state.snapshot());
 
             let tier_active = app
@@ -285,7 +287,7 @@ pub fn spawn_pull_task(app: AppHandle, state: AppState) {
                 // We just exit cleanly.
             }
             // Spec 050 FR-004 — no total-duration cap: a slow but progressing
-            // ~3.3 GB pull must finish. The client's 90 s stall detector
+            // ~6 GB pull must finish. The client's 90 s stall detector
             // (PULL_STREAM_IDLE_TIMEOUT) is the only time-based failure.
             result = pull_future => {
                 if let Err(err) = result {
@@ -474,7 +476,7 @@ pub async fn run_roundtrip_dev(state: tauri::State<'_, AppState>) -> Result<u64,
     let prompt = Redacted::new(String::from("Säg hej."));
     let response = state
         .client
-        .generate("gemma3:4b", prompt)
+        .generate(DEFAULT_MODEL, prompt)
         .await
         .map_err(|e| e.to_string())?;
     Ok(response.len() as u64)
@@ -722,12 +724,12 @@ mod tests {
     }
 
     // GAP-7: `TagIsDefault` invariant — DEFAULT_MODEL must equal the
-    // spec.allium value `gemma3:4b`. Catches a typo'd constant at PR time.
+    // Smart tier pin. Catches a typo'd constant at PR time.
     #[test]
     fn default_model_matches_spec_allium() {
         assert_eq!(
-            DEFAULT_MODEL, "gemma3:4b",
-            "DEFAULT_MODEL must equal spec.allium ModelArtifact.TagIsDefault"
+            DEFAULT_MODEL, "gemma4:e4b-it-qat",
+            "DEFAULT_MODEL must equal the Smart tier pin"
         );
     }
 
