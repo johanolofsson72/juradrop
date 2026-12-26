@@ -31,6 +31,12 @@ export const STARTUP_TIPS: readonly string[] = [
  * entry simply shows a tip instead.
  */
 export const RELEASE_NOTES: Readonly<Record<string, readonly string[]>> = {
+  '0.6.1': [
+    'JuraDrop fungerar nu även om du inte har Ollama installerat sedan tidigare. I 0.6.0 startade inte AI-motorn på sådana datorer.',
+    'Mätaren visar nu hela modellhämtningen. Förut gick den till 100 % och började sedan om.',
+    'Försvinner nätet, tar disken slut eller kraschar AI-motorn får du veta vad som är fel.',
+    'Släpper du ett dokument på en zon som redan arbetar ber appen dig att vänta, och Avbryt finns kvar.',
+  ],
   '0.6.0': [
     'En ny och bättre AI-modell på cirka 6,1 GB behöver laddas ner innan du kan använda zonerna.',
     'Anonymisera missar färre namn än förut, men läs alltid igenom resultatet innan du delar det.',
