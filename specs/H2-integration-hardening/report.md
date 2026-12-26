@@ -17,3 +17,13 @@ Two bundled-engine tests ignored since June run again: the engine had been panic
 SC-167..172 added. SC-025 had been ✓ but was wrong; back to ◐ here and proven in spec 054.
 
 ## Mutation spot-check
+| Scope | Killed | Survived | Result |
+|---|---|---|---|
+| Frontend (Stryker) | 429 | 61, plus 12 without coverage | 85.46 % |
+| Rust, two of three shards (cargo-mutants; mostly `sidecar/commands.rs`, `updater/commands.rs`, `updater/errors.rs`) | 33 | 76 | **30 %, below the 80 % target** |
+
+The third Rust shard tested nothing: `debug_seam_file_fallback_overrides_when_env_absent` failed in its unmodified copy.
+The Rust survivors are mostly Tauri commands that unit tests never call. The live suite drives those paths in the real app, but it is not part of the mutation run. Recorded as a finding.
+
+## After the fixes (v0.6.2)
+Rust 691 (3 ignored), vitest 541, Playwright 49. The live suite passed again on the final code, including the real model and the bundled engine.

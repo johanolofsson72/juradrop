@@ -5,4 +5,4 @@
 - [x] T003 [FR-002, FR-003] Work queue in the zone pipeline, with integration tests
 - [x] T004 [FR-003] Error message in the window, with test
 - [x] T005 [SC-A] Live check on the real model
-- [ ] T006 Map, changelog, gates, release v0.6.2 and check the published app
+- [x] T006 Map, changelog, gates, release v0.6.2 and check the published app
