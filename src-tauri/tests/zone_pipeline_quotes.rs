@@ -128,7 +128,10 @@ async fn chunked_run_restores_quotes_across_boundaries_with_global_indices() {
     let doc = format!(
         "Inledning: ”första citatet står här”. {filler} Avslutning: ”andra citatet står här”. Slut."
     );
-    let plan = juradrop_lib::zones::chunking::split_into_chunks(&doc);
+    let plan = juradrop_lib::zones::chunking::split_into_chunks(
+        &doc,
+        juradrop_lib::zones::chunking::CONCAT_CHUNK_CHAR_TARGET,
+    );
     assert!(plan.chunks.len() >= 2, "fixture must span >= 2 chunks");
     let n = plan.chunks.len();
 

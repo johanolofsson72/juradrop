@@ -31,6 +31,11 @@ export const STARTUP_TIPS: readonly string[] = [
  * entry simply shows a tip instead.
  */
 export const RELEASE_NOTES: Readonly<Record<string, readonly string[]>> = {
+  '0.6.2': [
+    'Långa dokument kommer nu tillbaka i sin helhet. Förut kunde text försvinna när du översatte, förenklade eller anonymiserade mer än några sidor.',
+    'Har du kört ett längre dokument i en tidigare version bör du köra det igen.',
+    'Har datorn en webbproxy skickas dina dokument inte längre genom den.',
+  ],
   '0.6.1': [
     'JuraDrop fungerar nu även om du inte har Ollama installerat sedan tidigare. I 0.6.0 startade inte AI-motorn på sådana datorer.',
     'Mätaren visar nu hela modellhämtningen. Förut gick den till 100 % och började sedan om.',

@@ -52,20 +52,17 @@ mod tests {
         assert!(STRUKTURERA_CONDENSE_PROMPT.contains("hitta inte på lagrum"));
     }
 
-    /// Spec 038 /tla GAP-1 — the num_ctx budget guard. `GENERATE_NUM_CTX`
-    /// must fit the sum of: the LONGEST instruction (any zone system prompt
-    /// or combine prompt), the injection framing, a full `CHUNK_CHAR_TARGET`
-    /// payload, and the response headroom. Calibration: ~4 chars/token for
-    /// Swedish (the spec-003 "24k chars ≈ 6k tokens" proxy). If a future
-    /// prompt grows or CHUNK_CHAR_TARGET is bumped without raising
-    /// GENERATE_NUM_CTX, this fails BEFORE the model silently clips input
-    /// again — the exact bug class spec 038 exists to kill.
+    /// The context window must hold the longest instruction, the framing, a
+    /// full section AND the answer. Measured on the pinned Smart model: 3.3
+    /// characters per token for Swedish prose. Denser text is handled at run
+    /// time by splitting (spec 054). The old budget assumed 4 characters and
+    /// 1,500 tokens for every answer, and translations lost most of their text.
     #[test]
     fn worst_case_prompt_fits_generate_num_ctx_budget() {
         use crate::sidecar::client::GENERATE_NUM_CTX;
-        use crate::zones::chunking::CHUNK_CHAR_TARGET;
+        use crate::zones::chunking::{CHUNK_CHAR_TARGET, CONCAT_CHUNK_CHAR_TARGET};
 
-        const CHARS_PER_TOKEN: usize = 4; // conservative for Swedish
+        const CHARS_PER_TOKEN: usize = 3;
         const RESPONSE_HEADROOM_TOKENS: usize = 1_500;
 
         // Longest instruction across all zones + the combine/condense set.
@@ -93,18 +90,19 @@ mod tests {
         let framing_overhead = frame_prompt(ZoneId::Sammanfatta, "", "", Some(&max_instruction))
             .chars()
             .count();
-        let worst_case_chars = longest_instruction + framing_overhead + CHUNK_CHAR_TARGET;
-
-        let input_tokens = worst_case_chars.div_ceil(CHARS_PER_TOKEN);
-        let needed = input_tokens + RESPONSE_HEADROOM_TOKENS;
-        assert!(
-            needed <= GENERATE_NUM_CTX as usize,
-            "num_ctx budget blown: worst-case prompt needs ~{needed} tokens \
-             but GENERATE_NUM_CTX = {GENERATE_NUM_CTX}. Either shorten the \
-             grown prompt (zone/combine prompt or the spec-041 instruction \
-             lead-in), lower MAX_INSTRUCTION_CHARS or CHUNK_CHAR_TARGET, or \
-             raise GENERATE_NUM_CTX (and re-verify memory on 8 GB Macs)."
-        );
+        let overhead = longest_instruction + framing_overhead;
+        let whole_text_answer = CONCAT_CHUNK_CHAR_TARGET.div_ceil(CHARS_PER_TOKEN);
+        for (section, answer) in [
+            (CHUNK_CHAR_TARGET, RESPONSE_HEADROOM_TOKENS),
+            (CONCAT_CHUNK_CHAR_TARGET, whole_text_answer),
+        ] {
+            let needed = (overhead + section).div_ceil(CHARS_PER_TOKEN) + answer;
+            assert!(
+                needed <= GENERATE_NUM_CTX as usize,
+                "a {section}-character section needs ~{needed} tokens but \
+                 GENERATE_NUM_CTX = {GENERATE_NUM_CTX}"
+            );
+        }
     }
 
     /// FR-007 — combine passes route through frame_prompt and therefore get

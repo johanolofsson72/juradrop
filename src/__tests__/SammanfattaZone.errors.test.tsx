@@ -31,6 +31,7 @@ interface Fixture {
   password_protected: string;
   empty_text: string;
   model_error: string;
+  answer_incomplete: string;
   save_error: string;
   // Spec 005 — PDF-only + .txt/.md-encoding variants.
   no_extractable_text: string;
@@ -95,6 +96,7 @@ describe('SammanfattaZone — Swedish error copy (T047)', () => {
     'password_protected',
     'empty_text',
     'model_error',
+    'answer_incomplete',
     'save_error',
     // Spec 005 — PDF-only + .txt/.md-encoding variants.
     'no_extractable_text',
@@ -182,6 +184,7 @@ describe('Cross-language Swedish copy drift (T048)', () => {
       'password_protected',
       'empty_text',
       'model_error',
+      'answer_incomplete',
       'save_error',
       // Spec 005 — PDF-only + .txt/.md-encoding variants.
       'no_extractable_text',
@@ -197,14 +200,16 @@ describe('Cross-language Swedish copy drift (T048)', () => {
     });
   });
 
-  it('SWEDISH_ZONE_ERROR has exactly the 15 expected ZoneFailure keys (no extras)', () => {
+  it('SWEDISH_ZONE_ERROR has exactly the 16 expected ZoneFailure keys (no extras)', () => {
     // Spec 003 introduced 9 variants; spec 005 added two more
     // (no_extractable_text + unsupported_encoding) for the four-format
     // input matrix; spec 009 added three format-named long-tail
     // variants (rtf_parse_error, pages_unsupported, odt_parse_error);
-    // spec 024 added file_too_large (oversized-file guard).
+    // spec 024 added file_too_large (oversized-file guard);
+    // spec 054 added answer_incomplete.
     const tsKeys = Object.keys(SWEDISH_ZONE_ERROR).sort();
     const expected = [
+      'answer_incomplete',
       'empty_text',
       'file_too_large',
       'invalid_format',

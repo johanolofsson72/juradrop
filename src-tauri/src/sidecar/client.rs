@@ -39,6 +39,9 @@ pub enum ClientError {
     EmptyResponse,
     #[error("disk full")]
     DiskFull,
+    /// The text plus its answer did not fit in the context window.
+    #[error("too long for the context window")]
+    TooLong,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +57,12 @@ pub enum PullEvent {
     },
     Completed,
     Failed(String),
+}
+
+/// Does Ollama refuse the prompt because it is longer than the window?
+fn is_context_overflow(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("context length") || m.contains("context size")
 }
 
 /// Does Ollama's error text say that the disk is full?
@@ -81,6 +90,15 @@ impl From<serde_json::Error> for ClientError {
 pub struct OllamaClient {
     http: reqwest::Client,
     base_url: String,
+}
+
+/// Every HTTP client that talks to the engine starts here. reqwest follows
+/// HTTP_PROXY and the macOS web-proxy setting even for 127.0.0.1, which would
+/// send whole documents to the proxy (Principle I). The engine never redirects.
+pub(crate) fn engine_http() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
 }
 
 impl OllamaClient {
@@ -140,7 +158,7 @@ impl OllamaClient {
     /// (e.g. `wiremock::MockServer`). Production code MUST use `new()` so
     /// the loopback invariant cannot be silently broken from a refactor.
     pub fn with_base_url(base_url: String) -> Self {
-        let http = reqwest::Client::builder()
+        let http = engine_http()
             // Spec 026 — 180 s, not 30 s. Local inference on a CPU/GPU-shared
             // Mac legitimately takes minutes for a long generation (Generera
             // produces a full legal text; a cold model adds load time). The
@@ -172,12 +190,29 @@ impl OllamaClient {
             prompt: prompt.into_inner(),
             stream: false,
             think: false,
+            truncate: false,
+            shift: false,
             options: GenerateOptions {
                 num_ctx: GENERATE_NUM_CTX,
             },
         };
         let resp = self.http.post(&url).json(&body).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            // Never put the engine's text in the error: it may quote the prompt.
+            return Err(if is_context_overflow(&text) {
+                ClientError::TooLong
+            } else {
+                ClientError::Http(format!("generate status {status}"))
+            });
+        }
         let parsed: GenerateResponse = resp.json().await?;
+        // "length" means the window filled up mid-answer. The text looks fine
+        // but the rest of the document is missing (spec 054).
+        if parsed.done_reason.as_deref() == Some("length") {
+            return Err(ClientError::TooLong);
+        }
         if parsed.response.is_empty() {
             return Err(ClientError::EmptyResponse);
         }
@@ -230,7 +265,7 @@ impl OllamaClient {
             name: model.to_string(),
             stream: true,
         };
-        let http = reqwest::Client::builder()
+        let http = engine_http()
             .connect_timeout(Duration::from_secs(5))
             .build()
             .map_err(ClientError::from)?;
@@ -310,12 +345,11 @@ struct TagEntry {
     name: String,
 }
 
-/// Spec 038 FR-005 — explicit context window on every generate call.
-/// Ollama's DEFAULT num_ctx (4096 in current builds) is smaller than the
-/// ~6,000-token chunk payload, so leaving it unset silently clipped the
-/// input inside the model runtime. Budget: framing + system prompt (~400
-/// tokens) + 24k-char Swedish chunk (~6,000 tokens) + response headroom
-/// (~1,500 tokens) fits 8192 with margin on all three tiers.
+/// Explicit context window on every generate call; Ollama's default is 4096.
+/// The window holds the prompt AND the answer. Measured on the pinned Smart
+/// model: 3.3 characters per token for Swedish prose, 1.35 for text dense with
+/// numbers, so section sizes alone cannot guarantee a fit; see
+/// [`ClientError::TooLong`]. Not raised, to keep memory down on 8 GB Macs.
 pub const GENERATE_NUM_CTX: u32 = 8192;
 
 #[derive(Debug, Serialize)]
@@ -331,6 +365,11 @@ struct GenerateRequest {
     /// Reasoning models think by default, which costs minutes per document and
     /// eats the context window. Models without the capability ignore this.
     think: bool,
+    /// Refuse a prompt that does not fit instead of cutting it. Older Ollama
+    /// versions cut it silently.
+    truncate: bool,
+    /// Stop when the window is full instead of dropping the oldest text.
+    shift: bool,
     options: GenerateOptions,
 }
 
@@ -339,6 +378,8 @@ struct GenerateResponse {
     #[allow(dead_code)]
     model: String,
     response: String,
+    #[serde(default)]
+    done_reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -491,6 +532,8 @@ mod tests {
             prompt: "x".to_string(),
             stream: false,
             think: false,
+            truncate: false,
+            shift: false,
             options: GenerateOptions {
                 num_ctx: GENERATE_NUM_CTX,
             },

@@ -225,7 +225,26 @@ def sc043_network_returns():
                                              f"({extra // 1_000_000} MB more for the next 2 %)")}
 
 
+def sc025_long_translation():
+    """Every numbered paragraph must come back, for prose and for text dense with numbers."""
+    prose = [f"{i}. Hyresvärden ska senast den {i % 28 + 1} mars underrätta hyresgästen om villkoren för lokalen, "
+             "varvid parterna är överens om att avtalet löper vidare med tre månaders uppsägningstid om inte annat "
+             "skriftligen har avtalats mellan dem." for i in range(1, 51)]
+    dense = [f"{i}. Anna-Karin Öståker, 0{i % 9 + 1}-55{i:03d} 12, NJA 20{i % 24:02d} s. {i * 7}, 12 kap. {i} § JB, "
+             f"{i * 1375} kr, dnr T {i * 31}-{i % 24:02d}." for i in range(51, 111)]
+    doc = make_file("avtal.txt", "\n\n".join(prose + dense))
+    with App(ENGINE) as app:
+        app.ready().drop("Till engelska", doc)
+        result = wait_output(doc, 900)[0].read_text()
+    found = {int(n) for n in re.findall(r"^\W*(\d+)\.", result, re.M)}
+    missing = sorted(set(range(1, 111)) - found)
+    assert not missing, f"paragraphs missing from the translation: {missing}"
+    assert "kortades" not in result
+    return {"SC-025": f"{doc.stat().st_size // 1000} kB contract translated by the real model: all 110 numbered paragraphs are there"}
+
+
 CHECKS = [
+    (["SC-025"], sc025_long_translation),
     (["SC-107"], sc107_contacts_per_person),
     (["SC-120"], sc120_injection_is_data),
     (["SC-121"], sc121_generera_follows),

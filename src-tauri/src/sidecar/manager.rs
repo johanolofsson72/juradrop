@@ -90,7 +90,7 @@ impl OllamaSidecar {
     /// (Principle I/III); reuses the same `/api/tags` 2xx signal `wait_ready`
     /// trusts. 2xx ⇒ reuse; anything else ⇒ not a usable external Ollama.
     pub async fn external_ollama_reachable(&self) -> bool {
-        let Ok(client) = reqwest::Client::builder()
+        let Ok(client) = super::client::engine_http()
             .timeout(Duration::from_secs(2))
             .build()
         else {
@@ -207,7 +207,7 @@ impl OllamaSidecar {
 
     /// Poll /api/tags until 2xx or timeout.
     pub async fn wait_ready(&self, timeout: Duration) -> Result<(), SidecarError> {
-        let client = reqwest::Client::builder()
+        let client = super::client::engine_http()
             .timeout(Duration::from_secs(2))
             .build()
             .map_err(|e| SidecarError::Plugin(e.to_string()))?;

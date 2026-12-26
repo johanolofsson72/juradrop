@@ -15,7 +15,10 @@ use std::time::Duration;
 
 use common::{long_doc_with_sentinels, ok_generate, ChunkedSetup};
 use juradrop_lib::prompts::framing::{DOC_BEGIN, DOC_END, INJECTION_GUARD};
-use juradrop_lib::zones::chunking::{split_into_chunks, CHUNK_CHAR_TARGET, MAX_CHUNKS};
+use juradrop_lib::zones::chunking::{
+    split_into_chunks, CHUNK_CHAR_TARGET, CONCAT_CHUNK_CHAR_TARGET,
+};
+use juradrop_lib::zones::extract::EXTRACT_CEILING_CHARS;
 use juradrop_lib::zones::{ZoneFailure, ZoneId};
 use wiremock::ResponseTemplate;
 
@@ -29,7 +32,7 @@ async fn sammanfatta_multi_chunk_covers_whole_document_with_num_ctx_and_framing(
         70_000,
         &["SENTINEL-BORJAN", "SENTINEL-MITTEN", "SENTINEL-SLUTET"],
     );
-    let plan = split_into_chunks(&doc);
+    let plan = split_into_chunks(&doc, CHUNK_CHAR_TARGET);
     let n = plan.chunks.len();
     assert!(n >= 3, "fixture must span >= 3 chunks, got {n}");
 
@@ -125,8 +128,8 @@ async fn single_chunk_document_makes_exactly_one_model_call_no_progress_text() {
 
 #[tokio::test]
 async fn tillsvenska_multi_chunk_concatenates_in_order_without_combine_call() {
-    let doc = long_doc_with_sentinels(30_000, &["AVSNITT-ETT", "AVSNITT-TVA"]);
-    let plan = split_into_chunks(&doc);
+    let doc = long_doc_with_sentinels(15_000, &["AVSNITT-ETT", "AVSNITT-TVA"]);
+    let plan = split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET);
     assert_eq!(plan.chunks.len(), 2, "fixture must span exactly 2 chunks");
 
     let templates = vec![
@@ -151,8 +154,13 @@ async fn tillsvenska_multi_chunk_concatenates_in_order_without_combine_call() {
 
 #[tokio::test]
 async fn anonymisera_multi_chunk_sweeps_combined_output_and_discloses_chunking() {
-    let doc = long_doc_with_sentinels(30_000, &["FALL-ETT", "FALL-TVA"]);
-    assert_eq!(split_into_chunks(&doc).chunks.len(), 2);
+    let doc = long_doc_with_sentinels(15_000, &["FALL-ETT", "FALL-TVA"]);
+    assert_eq!(
+        split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET)
+            .chunks
+            .len(),
+        2
+    );
 
     // Residue planted in the SECOND chunk's output — only a sweep over the
     // full COMBINED text can find it (FR-010).
@@ -207,7 +215,7 @@ async fn anonymisera_single_chunk_has_no_chunk_disclaimer() {
 #[tokio::test]
 async fn kontakter_multi_chunk_aggregates_with_exactly_once_dedup() {
     let doc = long_doc_with_sentinels(30_000, &["KONTAKT-ETT", "KONTAKT-TVA"]);
-    assert_eq!(split_into_chunks(&doc).chunks.len(), 2);
+    assert_eq!(split_into_chunks(&doc, CHUNK_CHAR_TARGET).chunks.len(), 2);
 
     // Spec 040: per-person parts. The same person appears in both chunks
     // with an overlapping detail (dedup) and a chunk-2-only detail
@@ -255,7 +263,7 @@ async fn kontakter_multi_chunk_aggregates_with_exactly_once_dedup() {
 #[tokio::test]
 async fn mid_chunk_http_failure_aborts_with_no_sidecar() {
     let doc = long_doc_with_sentinels(70_000, &["X1", "X2", "X3"]);
-    let n = split_into_chunks(&doc).chunks.len();
+    let n = split_into_chunks(&doc, CHUNK_CHAR_TARGET).chunks.len();
     assert!(n >= 3);
 
     // Chunk 1 OK, chunk 2 → 500. Remaining chunks must never be requested.
@@ -298,7 +306,7 @@ async fn mid_chunk_http_failure_aborts_with_no_sidecar() {
 #[tokio::test]
 async fn empty_model_response_mid_run_aborts_with_no_sidecar() {
     let doc = long_doc_with_sentinels(30_000, &["Y1", "Y2"]);
-    assert_eq!(split_into_chunks(&doc).chunks.len(), 2);
+    assert_eq!(split_into_chunks(&doc, CHUNK_CHAR_TARGET).chunks.len(), 2);
 
     // T017(1): an empty response is EmptyResponse → ModelError.
     let templates = vec![ok_generate("Del ett OK."), ok_generate("")];
@@ -315,7 +323,7 @@ async fn empty_model_response_mid_run_aborts_with_no_sidecar() {
 #[tokio::test]
 async fn multi_chunk_run_emits_ordered_swedish_progress() {
     let doc = long_doc_with_sentinels(70_000, &["P1", "P2", "P3"]);
-    let n = split_into_chunks(&doc).chunks.len();
+    let n = split_into_chunks(&doc, CHUNK_CHAR_TARGET).chunks.len();
 
     let mut templates: Vec<ResponseTemplate> =
         (0..n).map(|i| ok_generate(&format!("Del {i}."))).collect();
@@ -349,7 +357,7 @@ async fn multi_chunk_run_emits_ordered_swedish_progress() {
 #[tokio::test]
 async fn cancel_mid_run_stops_requests_and_writes_no_sidecar() {
     let doc = long_doc_with_sentinels(30_000, &["C1", "C2"]);
-    assert_eq!(split_into_chunks(&doc).chunks.len(), 2);
+    assert_eq!(split_into_chunks(&doc, CHUNK_CHAR_TARGET).chunks.len(), 2);
 
     // Chunk 1 fast; chunk 2 delayed so the cancel lands mid-pass.
     let templates = vec![
@@ -418,12 +426,12 @@ async fn second_drop_during_multi_chunk_run_bounces_busy_without_disturbing_run(
 async fn document_at_exact_chunk_ceiling_has_no_disclaimer() {
     // A whitespace-free run of exactly MAX_CHUNKS × CHUNK_CHAR_TARGET chars
     // splits into exactly 12 char-fallback chunks, uncapped.
-    let doc = "a".repeat(MAX_CHUNKS * CHUNK_CHAR_TARGET);
-    let plan = split_into_chunks(&doc);
-    assert_eq!(plan.chunks.len(), MAX_CHUNKS);
+    let doc = "a".repeat(EXTRACT_CEILING_CHARS);
+    let plan = split_into_chunks(&doc, CHUNK_CHAR_TARGET);
+    assert_eq!(plan.chunks.len(), EXTRACT_CEILING_CHARS / CHUNK_CHAR_TARGET);
     assert!(!plan.was_capped);
 
-    let mut templates: Vec<ResponseTemplate> = (0..MAX_CHUNKS)
+    let mut templates: Vec<ResponseTemplate> = (0..EXTRACT_CEILING_CHARS / CHUNK_CHAR_TARGET)
         .map(|i| ok_generate(&format!("Del {i}.")))
         .collect();
     templates.push(ok_generate("Slutresultat utan bortfall."));
@@ -431,7 +439,7 @@ async fn document_at_exact_chunk_ceiling_has_no_disclaimer() {
     setup.drop_file().await;
     let sidecar = setup.wait_settled(SETTLE).await.expect("sidecar written");
 
-    assert_eq!(setup.generate_bodies().await.len(), MAX_CHUNKS + 1);
+    assert_eq!(setup.generate_bodies().await.len(), plan.chunks.len() + 1);
     assert!(
         !sidecar.contains("kortades"),
         "exactly-at-ceiling document is fully processed — no disclaimer"
@@ -442,8 +450,8 @@ async fn document_at_exact_chunk_ceiling_has_no_disclaimer() {
 async fn document_over_extraction_ceiling_carries_honest_disclaimer() {
     // One char over the 288k extraction memory bound → was_truncated → the
     // honest disclaimer fires (FR-006/FR-013).
-    let doc = "a".repeat(MAX_CHUNKS * CHUNK_CHAR_TARGET + 1);
-    let mut templates: Vec<ResponseTemplate> = (0..MAX_CHUNKS)
+    let doc = "a".repeat(EXTRACT_CEILING_CHARS + 1);
+    let mut templates: Vec<ResponseTemplate> = (0..EXTRACT_CEILING_CHARS / CHUNK_CHAR_TARGET)
         .map(|i| ok_generate(&format!("Del {i}.")))
         .collect();
     templates.push(ok_generate("Slutresultat med bortfall."));
@@ -515,4 +523,99 @@ async fn chunked_run_and_other_zone_run_concurrently_without_contamination() {
     assert!(!long_sidecar.contains("KORT-FÖRKLARING"));
     assert!(short_sidecar.contains("KORT-FÖRKLARING"));
     assert!(!short_sidecar.contains("LÅNG-DEL"));
+}
+
+// ===== Spec 054 — an answer that was cut off is never accepted =============
+
+fn cut_off(response: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "model": "gemma4:e4b-it-qat",
+        "response": response,
+        "done": true,
+        "done_reason": "length",
+    }))
+}
+
+fn refused_as_too_long() -> ResponseTemplate {
+    ResponseTemplate::new(400).set_body_json(serde_json::json!({
+        "error": "the prompt is longer than the context length currently available to the model"
+    }))
+}
+
+#[tokio::test]
+async fn sc168_cut_off_section_is_split_and_the_whole_text_comes_back() {
+    for first_answer in [cut_off("Halva sva"), refused_as_too_long()] {
+        let doc = long_doc_with_sentinels(6_000, &["FORSTA", "SISTA"]);
+        let templates = vec![first_answer, ok_generate("Del A."), ok_generate("Del B.")];
+        let setup = ChunkedSetup::new(ZoneId::TillEngelska, &doc, templates).await;
+        setup.drop_file().await;
+        let sidecar = setup.wait_settled(SETTLE).await.expect("sidecar written");
+
+        assert!(sidecar.contains("Del A.\n\nDel B."), "{sidecar}");
+        assert!(!sidecar.contains("Halva sva"));
+        let bodies = setup.generate_bodies().await;
+        assert_eq!(bodies.len(), 3);
+        let prompt = |i: usize| bodies[i]["prompt"].as_str().unwrap().to_string();
+        assert!(prompt(1).contains("FORSTA") && !prompt(1).contains("SISTA"));
+        assert!(prompt(2).contains("SISTA") && !prompt(2).contains("FORSTA"));
+        assert_eq!(bodies[0]["truncate"], false);
+        assert_eq!(bodies[0]["shift"], false);
+        let hints = setup.progress_hints();
+        assert!(
+            hints.contains(&"Bearbetar del 2 av 2…".to_string()),
+            "{hints:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sc168_split_sections_keep_their_place_in_the_document() {
+    let doc = long_doc_with_sentinels(15_000, &["ETT", "TVA"]);
+    let templates = vec![
+        ok_generate("[1]"),
+        cut_off("x"),
+        ok_generate("[2a]"),
+        ok_generate("[2b]"),
+    ];
+    let setup = ChunkedSetup::new(ZoneId::Forenkla, &doc, templates).await;
+    setup.drop_file().await;
+    let sidecar = setup.wait_settled(SETTLE).await.expect("sidecar written");
+    assert!(sidecar.contains("[1]\n\n[2a]\n\n[2b]"), "{sidecar}");
+}
+
+#[tokio::test]
+async fn sc168_text_that_cannot_be_split_fails_with_its_own_message() {
+    let setup = ChunkedSetup::new(
+        ZoneId::TillEngelska,
+        "Ett kort avtal.",
+        vec![cut_off("A short")],
+    )
+    .await;
+    setup.drop_file().await;
+    assert!(setup.wait_settled(SETTLE).await.is_none());
+    assert!(!setup.sidecar_exists());
+    assert_eq!(setup.generate_bodies().await.len(), 1);
+    let snapshots = setup.snapshots.lock().expect("lock");
+    assert!(snapshots
+        .iter()
+        .any(|s| s.failure == Some(ZoneFailure::AnswerIncomplete)));
+}
+
+#[tokio::test]
+async fn sc168_generera_never_splits_the_instruction() {
+    let doc = long_doc_with_sentinels(6_000, &["ETT", "TVA"]);
+    let setup = ChunkedSetup::new(ZoneId::Generera, &doc, vec![cut_off("Utkast")]).await;
+    setup.drop_file().await;
+    assert!(setup.wait_settled_docx(SETTLE).await.is_none());
+    assert_eq!(setup.generate_bodies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn sc168_cut_off_combine_pass_writes_no_file() {
+    let doc = long_doc_with_sentinels(30_000, &["ETT", "TVA"]);
+    let templates = vec![ok_generate("A"), ok_generate("B"), cut_off("Halv")];
+    let setup = ChunkedSetup::new(ZoneId::Sammanfatta, &doc, templates).await;
+    setup.drop_file().await;
+    assert!(setup.wait_settled(SETTLE).await.is_none());
+    assert!(!setup.sidecar_exists());
 }

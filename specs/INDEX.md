@@ -64,11 +64,14 @@ The pipeline track for each spec is triaged per `.claude/rules/specs.md`:
 - [x] 051 — startup-tips-whats-new — light track — bundled Swedish tip card on every launch (toggle in Settings, localStorage) + one-time "Nytt i versionen" card after an update; no network
 - [x] 052 — release-tooling-docs — spec-only — one-command version bump/CHANGELOG cut script, Swedish user guide, README refresh, safe dependency upgrades, Node 22 in CI; then cut v0.5.0
 - [x] 053 — dependency-engine-model-refresh — spec-only — all dependencies to latest stable, bundled Ollama v0.40.26, re-evaluated model pins, green on current Node/Rust; release + live check
+- [x] H2 — integration-hardening — checkpoint — suites green; review found F010–F016 and engine traffic through a web proxy (fixed); report in `specs/H2-integration-hardening/report.md`
+- [/] 054 — complete-answers — spec-only — long translations lost up to 80 % of the text and were reported as done; split and retry, never accept a cut-off answer; ships as v0.6.2
 
 Append a line every time the register is rewritten or reordered. Date + reason.
 
 ## Register history (newest first)
 
+- 2026-12-26 — row 054 ADDED at Johan's request (from H2 finding F010), worked right after H2 on their instruction.
 - 2026-12-26 — spec 049 DONE. Track relabelled `scenario` → `spec-only` (no such track). Evidence: `specs/049-scenario-map-validation/validation.md`. Findings F007–F009. Next: checkpoint H2.
 - 2026-09-25 — rows 050–052 ADDED by Johan's request (analyse + fix bugs, startup tips, easier docs/updates, latest tech, new version). Worked ahead of 049 (needs a Mac for runtime validation). v0.5.0 cut locally.
 

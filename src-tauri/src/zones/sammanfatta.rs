@@ -4,6 +4,7 @@
 // orchestrates the extract → model → write → open pipeline, and emits
 // `juradrop://sammanfatta` snapshots on every visible state transition.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use parking_lot::RwLock;
 use tauri::{AppHandle, Emitter, Runtime};
 use uuid::Uuid;
 
-use crate::sidecar::client::OllamaClient;
+use crate::sidecar::client::{ClientError, OllamaClient};
 use crate::sidecar::log_safe::Redacted;
 use crate::sidecar::status::SidecarStatus;
 
@@ -279,8 +280,8 @@ impl DropZone {
         // model pass take exactly the pre-038 path (one framed generate);
         // longer documents run one pass per chunk with per-part Swedish
         // progress, then combine per the zone's strategy.
-        let plan = chunking::split_into_chunks(model_input);
         let strategy = self.id.combine_strategy();
+        let plan = chunking::split_into_chunks(model_input, strategy.chunk_chars());
 
         // Generera is exempt: its input is user instructions, never a
         // document — keep the pre-038 behavior (first chunk + disclaimer).
@@ -294,69 +295,75 @@ impl DropZone {
         };
         // Analyze F1 — the disclaimer fires iff content was genuinely
         // skipped at EITHER layer: the extraction memory bound (288k) or
-        // the 12-chunk cap (or the Generera exemption above).
+        // the section limit (or the Generera exemption above).
         let content_skipped = extracted.was_truncated || was_capped;
 
-        let Some(first_chunk) = chunks.first() else {
-            // Defensive: extraction already rejects whitespace-only text,
-            // so an empty plan cannot occur in practice.
-            self.finalize_with_failure(&app, job_id, ZoneFailure::EmptyText)
-                .await;
-            return;
+        // One pass per section, in order. A section whose text and answer do
+        // not fit the context window is replaced by its two halves (spec 054).
+        let per_chunk_instruction = match strategy {
+            // Condense-then-structure: sections are condensed first; the
+            // zone's own IRAC prompt runs once over the condensate.
+            CombineStrategy::CondenseThenStructure => crate::prompts::STRUKTURERA_CONDENSE_PROMPT,
+            _ => self.id.system_prompt(),
         };
-
-        let multi = chunks.len() > 1;
-        let response_text = if !multi {
-            // Single-pass path — byte-identical to pre-038 (SC-004): one
-            // framed generate, no extra snapshots, no combine.
-            // Spec 022 — frame the untrusted document so it can't hijack
-            // the system prompt (Generera is framed as instructions).
-            // Spec 041 — the pinned user instruction rides the trusted slot.
+        let mut queue: VecDeque<String> = chunks.into();
+        let mut partials: Vec<String> = Vec::with_capacity(queue.len());
+        while let Some(chunk) = queue.pop_front() {
+            let total = partials.len() + 1 + queue.len();
+            // A document that fits one pass gets the zone's own prompt, no
+            // part counter and no combine step.
+            let instruction = if total == 1 {
+                self.id.system_prompt()
+            } else {
+                self.emit_progress(
+                    &app,
+                    job_id,
+                    format!("Bearbetar del {} av {total}…", partials.len() + 1),
+                );
+                per_chunk_instruction
+            };
+            // Spec 022 — frame the untrusted document so it can't hijack the
+            // system prompt. Spec 041 — the user instruction rides along.
             let full_prompt = crate::prompts::frame_prompt(
                 self.id,
-                self.id.system_prompt(),
-                first_chunk,
+                instruction,
+                &chunk,
                 user_instruction.as_deref(),
             );
             match self
                 .generate_raced(&app, &client, model_id, full_prompt, job_id, &cancel_token)
                 .await
             {
+                Pass::Text(text) => partials.push(text),
+                Pass::Stopped => return, // finalized inside
+                Pass::TooLong => {
+                    // Generera's input is an instruction, not a document.
+                    let halves = (strategy != CombineStrategy::Exempt)
+                        .then(|| chunking::split_in_two(&chunk))
+                        .flatten();
+                    let Some((first, second)) = halves else {
+                        self.finalize_with_failure(&app, job_id, ZoneFailure::AnswerIncomplete)
+                            .await;
+                        return;
+                    };
+                    queue.push_front(second);
+                    queue.push_front(first);
+                }
+            }
+        }
+
+        let multi = partials.len() > 1;
+        let response_text = if !multi {
+            match partials.pop() {
                 Some(text) => text,
-                None => return, // finalized (failure or cancel) inside
+                None => {
+                    // Defensive: extraction already rejects blank documents.
+                    self.finalize_with_failure(&app, job_id, ZoneFailure::EmptyText)
+                        .await;
+                    return;
+                }
             }
         } else {
-            // Multi-chunk loop (FR-003/FR-008): sequential passes, one
-            // Swedish progress snapshot per part, cancel raced per pass.
-            let n = chunks.len();
-            let per_chunk_instruction = match strategy {
-                // Condense-then-structure: chunks are condensed first; the
-                // zone's own IRAC prompt runs once over the condensate.
-                CombineStrategy::CondenseThenStructure => {
-                    crate::prompts::STRUKTURERA_CONDENSE_PROMPT
-                }
-                _ => self.id.system_prompt(),
-            };
-
-            let mut partials: Vec<String> = Vec::with_capacity(n);
-            for (i, chunk) in chunks.iter().enumerate() {
-                self.emit_progress(&app, job_id, format!("Bearbetar del {} av {n}…", i + 1));
-                // Spec 041 FR-005 — every per-chunk pass carries the slot.
-                let full_prompt = crate::prompts::frame_prompt(
-                    self.id,
-                    per_chunk_instruction,
-                    chunk,
-                    user_instruction.as_deref(),
-                );
-                match self
-                    .generate_raced(&app, &client, model_id, full_prompt, job_id, &cancel_token)
-                    .await
-                {
-                    Some(text) => partials.push(text),
-                    None => return,
-                }
-            }
-
             // Combine per strategy (FR-004). Deterministic strategies need
             // no model pass; reduce/condense run framed combine passes.
             self.emit_progress(&app, job_id, "Sammanställer…".to_string());
@@ -576,8 +583,8 @@ impl DropZone {
 
     /// Spec 038 — one framed model pass raced against the job's cancel
     /// token, with the late-cancel re-check (Allium
-    /// DiscardLateModelResponseAfterCancel). Returns `None` after
-    /// finalizing (failure or cancellation) — the caller just returns.
+    /// DiscardLateModelResponseAfterCancel). `Pass::Stopped` means the job
+    /// is already finalized; `Pass::TooLong` leaves the decision to the caller.
     #[allow(clippy::too_many_arguments)]
     async fn generate_raced<R: Runtime>(
         self: &Arc<Self>,
@@ -587,29 +594,62 @@ impl DropZone {
         full_prompt: String,
         job_id: Uuid,
         cancel_token: &tokio_util::sync::CancellationToken,
-    ) -> Option<String> {
+    ) -> Pass {
         // Wrap in Redacted immediately so logging stays safe end-to-end.
         let prompt = Redacted::new(full_prompt);
         let response = tokio::select! {
             r = client.generate(model_id, prompt) => r,
             _ = cancel_token.cancelled() => {
                 self.finalize_with_cancellation(app, job_id).await;
-                return None;
+                return Pass::Stopped;
             }
         };
         let text = match response {
             Ok(r) => r.into_inner(),
+            Err(ClientError::TooLong) => {
+                if !cancel_token.is_cancelled() {
+                    return Pass::TooLong;
+                }
+                self.finalize_with_cancellation(app, job_id).await;
+                return Pass::Stopped;
+            }
             Err(_) => {
                 self.finalize_with_failure(app, job_id, ZoneFailure::ModelError)
                     .await;
-                return None;
+                return Pass::Stopped;
             }
         };
         if cancel_token.is_cancelled() {
             self.finalize_with_cancellation(app, job_id).await;
-            return None;
+            return Pass::Stopped;
         }
-        Some(text)
+        Pass::Text(text)
+    }
+
+    /// A combine pass. Its input is already bounded, so a cut-off answer ends
+    /// the job.
+    #[allow(clippy::too_many_arguments)]
+    async fn combine_raced<R: Runtime>(
+        self: &Arc<Self>,
+        app: &AppHandle<R>,
+        client: &Arc<OllamaClient>,
+        model_id: &str,
+        full_prompt: String,
+        job_id: Uuid,
+        cancel_token: &tokio_util::sync::CancellationToken,
+    ) -> Option<String> {
+        match self
+            .generate_raced(app, client, model_id, full_prompt, job_id, cancel_token)
+            .await
+        {
+            Pass::Text(text) => Some(text),
+            Pass::Stopped => None,
+            Pass::TooLong => {
+                self.finalize_with_failure(app, job_id, ZoneFailure::AnswerIncomplete)
+                    .await;
+                None
+            }
+        }
     }
 
     /// Spec 038 — bound-and-combine: batch `parts` until the labeled input
@@ -653,7 +693,7 @@ impl DropZone {
                     user_instruction,
                 );
                 return self
-                    .generate_raced(app, client, model_id, full, job_id, cancel_token)
+                    .combine_raced(app, client, model_id, full, job_id, cancel_token)
                     .await;
             }
 
@@ -671,7 +711,7 @@ impl DropZone {
                     user_instruction,
                 );
                 return self
-                    .generate_raced(app, client, model_id, full, job_id, cancel_token)
+                    .combine_raced(app, client, model_id, full, job_id, cancel_token)
                     .await;
             }
 
@@ -684,7 +724,7 @@ impl DropZone {
                     user_instruction,
                 );
                 match self
-                    .generate_raced(app, client, model_id, full, job_id, cancel_token)
+                    .combine_raced(app, client, model_id, full, job_id, cancel_token)
                     .await
                 {
                     Some(text) => next.push(text),
@@ -890,6 +930,15 @@ impl DropZone {
             job.cancel();
         }
     }
+}
+
+/// Outcome of one model pass.
+enum Pass {
+    Text(String),
+    /// The section and its answer do not fit the context window.
+    TooLong,
+    /// Failed or cancelled, and already reported.
+    Stopped,
 }
 
 /// Convenience: spec 002's `OllamaSidecar::status()` returns `Ready`

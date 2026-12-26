@@ -69,6 +69,7 @@ flowchart TD
 | SC-006 | error       | Drop an unsupported format (e.g. `.xlsx`)                       | Swedish "Filformatet stöds inte …" naming accepted formats       | ✓ |
 | SC-007 | error       | Drop 2+ files at once                                           | "Ett dokument i taget" — no processing started                   | ✓      |
 | SC-008 | adversarial | Drop a 2nd file while the zone is mid-process (single-flight)   | "Vänta tills föregående dokument är klart" — exactly one job     | ✓ |
+| SC-172 | edge | Wrong file type or two files dropped on a busy zone | Refused; the running job keeps its Avbryt and still blocks an update restart | ☐ |
 | SC-009 | adversarial | Double-drop the SAME file rapidly (race)                        | Single-flight holds; one sidecar, no duplicate run               | ✓ |
 | SC-010 | error       | Drop a corrupt / unreadable document                            | "Kunde inte läsa dokumentet" — no stack trace                    | ✓      |
 | SC-011 | empty       | Drop a file that extracts to zero text                          | "Dokumentet innehåller ingen text"                               | ✓      |
@@ -126,6 +127,8 @@ flowchart TD
 | SC-023 | error  | Drop a `.pages` file (zip OR legacy bundle)                   | Actionable Swedish msg: export to Word/PDF first (spec 028)        | ✓      |
 | SC-024 | edge   | Document over 24k chars in a single-pass zone                | Honest truncation-disclaimer paragraph appended                   | ✓      |
 | SC-025 | happy  | Long document (20–240 pages) on a chunking zone              | Map-reduce/concat combine; "Bearbetar del N av M" progress        | ✓      |
+| SC-168 | error  | The model's answer is cut off                                 | The section is split and rerun; else "Svaret blev inte komplett", no file      | ✓      |
+| SC-171 | edge   | `.docx` with tables or links                                 | Their text is included, or the result says something was left out | ☐      |
 | SC-026 | error  | A chunk or the combine pass fails mid-run                    | All-or-nothing: no sidecar written, zone shows error              | ✓ |
 | SC-027 | error  | UTF-16 / unsupported-encoding text file                      | "Teckenkodning stöds inte — spara som UTF-8"                       | ✓ |
 | SC-028 | error  | Scanned (image-only) PDF, no extractable text               | "Hittade ingen text … skannade bilder stöds inte än"              | ✓ |
@@ -162,6 +165,8 @@ flowchart TD
 | SC-103 | error       | Output still contains a missed personnummer/email/phone       | Residue sweep appends a specific visible warning paragraph        | ✓      |
 | SC-104 | edge        | Instruction "behåll citaten på svenska" + translate zone     | Quoted spans masked to `[CITAT N]`, restored verbatim after       | ✓      |
 | SC-105 | happy       | Clean anonymise run                                            | Placeholders applied + honest "inte 100 %" disclaimer             | ✓      |
+| SC-169 | adversarial | Markdown frontmatter holds a name or personnummer             | Anonymised like the body, never copied as is                      | ☐      |
+| SC-170 | adversarial | personnummer/phone with en dash, space, dots or "(0)"        | Replaced, or at least the residue warning appears                 | ☐      |
 | SC-106 | edge        | Multi-chunk anonymise (placeholder labels differ per section) | Disclaimer about inconsistent placeholders across chunks          | ✓ |
 | SC-107 | edge        | Kontakter groups output per PERSON, not per category          | Per-person grouping; unpaired details → "Övriga uppgifter"        | ✓ |
 | SC-108 | adversarial | Phone digits whitespace-glued to an earlier postnummer (`100 00 01-000 00 00`) | Gap re-scan catches BOTH → `[Postnr N] [Telefon N]`; scrub complete, sweep clean (spec 048) | ✓      |
@@ -386,6 +391,7 @@ flowchart TD
 | SC-130 | happy  | User wants to confirm nothing leaves the Mac             | Persistent UI affordance "ingenting lämnar din dator"        | ✓      |
 | SC-131 | happy  | First-run wizard privacy copy                             | Explains the model lives on the Mac and works offline        | ✓ |
 | SC-132 | adversarial | WKWebView attempts any non-localhost egress          | Strict CSP blocks all egress except 127.0.0.1:11434 + ipc    | ✓      |
+| SC-167 | adversarial | The Mac has a web proxy configured | Engine traffic, documents included, never goes to the proxy (`tests/no_proxy.rs`) | ✓ |
 
 <!-- On-demand artifacts (journey map / wireflow with design-frame links / storyboard)
      to be added during the scenario-validation interview if a flow warrants it. -->
@@ -436,6 +442,8 @@ flowchart TD
 | SC-149 | adversarial | Drop the same file again while the zone is Processing | "Vänta tills föregående dokument är klart", first job keeps running with Avbryt | ✓ |
 
 ## Scenario history
+- 2026-12-26 — spec 054: SC-025 and SC-168 → ✓, seen with the real model (110 of 110 paragraphs) and in `tests/live/`.
+- 2026-12-26 — checkpoint H2: SC-167 added and fixed. SC-025 back to ◐: a full-size section came back 80 % cut off, reported as done. SC-168..172 added as ☐ from the review.
 - 2026-12-26 — spec 049: 72 open rows run in the real app → ✓; SC-008 and SC-047 were ✓ but wrong, now fixed. Added SC-166. Still ◐: SC-141 (4-hour tick not awaited), SC-165 (a flash too short to see). Rewritten expectations: SC-029, 041, 115, 117, 124R, 142–144, 146–149.
 - 2026-09-25 — spec 051 (startup-tips-whats-new): added the feature block with SC-157..165; ◐ (vitest + Playwright against the real bundle), ✓ pending a look in the real app.
 - 2026-09-25 — spec 050 (reliability-fixes): SC-044 re-worded (90 s stall, no 5-min total cap — Johan's decision); added SC-150..154 (first-run recovery) and SC-155..156 (updater install/restart). All ☐ — need a Mac at runtime.

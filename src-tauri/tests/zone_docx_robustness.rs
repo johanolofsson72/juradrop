@@ -170,6 +170,7 @@ fn every_zone_failure_string_matches_the_cross_language_fixture() {
         // Spec 005 — two new variants for the PDF + text-encoding paths.
         (ZoneFailure::NoExtractableText, "no_extractable_text"),
         (ZoneFailure::UnsupportedEncoding, "unsupported_encoding"),
+        (ZoneFailure::AnswerIncomplete, "answer_incomplete"),
     ];
 
     for (variant, key) in cases {
@@ -188,11 +189,10 @@ fn every_zone_failure_string_matches_the_cross_language_fixture() {
     // new variant added to the enum without a fixture entry (or vice
     // versa) fails here.
     let fixture_obj = fixture.as_object().expect("fixture is an object");
-    // _comment + 15 variants (9 spec 003 + 2 spec 005 + 3 spec 009 + 1 spec 024
-    // file_too_large) = 16 keys.
+    // _comment + 16 variants.
     assert_eq!(
         fixture_obj.len(),
-        16,
-        "fixture must list exactly 15 ZoneFailure variants + 1 _comment field"
+        17,
+        "fixture must list exactly 16 ZoneFailure variants + 1 _comment field"
     );
 }

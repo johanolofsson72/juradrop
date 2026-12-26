@@ -81,6 +81,8 @@ export type ZoneFailure =
   | 'password_protected'
   | 'empty_text'
   | 'model_error'
+  // Spec 054 — the answer was cut off and the text could not be split further.
+  | 'answer_incomplete'
   | 'save_error'
   // Spec 005 — two new variants for the four-format input matrix.
   | 'no_extractable_text'

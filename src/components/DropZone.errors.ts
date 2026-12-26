@@ -17,6 +17,7 @@ export const SWEDISH_ZONE_ERROR = {
   password_protected: 'Dokumentet är lösenordsskyddat',
   empty_text: 'Dokumentet innehåller ingen text',
   model_error: 'AI-motorn svarade inte — försök igen',
+  answer_incomplete: 'Svaret blev inte komplett. Försök igen med ett kortare dokument.',
   save_error: 'Kunde inte spara sammanfattningen',
   // Spec 005 — PDF image-only + text-encoding errors.
   no_extractable_text: 'Hittade ingen text att läsa i PDF-filen — skannade bilder stöds inte än',

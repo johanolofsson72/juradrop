@@ -2,8 +2,8 @@
 //
 // Pure, std-only module: no I/O, no async, no Tauri. The dispatch pipeline
 // (sammanfatta.rs) builds a `ChunkPlan` from the extracted text and runs one
-// model pass per chunk; this module owns the split, the user-facing 12-chunk
-// cap, and the deterministic (non-model) combine strategies.
+// model pass per chunk; this module owns the split, the section
+// limit, and the deterministic (non-model) combine strategies.
 //
 // Boundary cascade per contracts/chunking.md: paragraph ("\n\n") preferred,
 // then sentence (with a Swedish-abbreviation guard so "t.ex. " never ends a
@@ -13,18 +13,21 @@
 
 use super::zone_id::ZoneId;
 
-/// Per-chunk size target in UTF-8 characters. Identical to the pre-038
-/// single-pass limit (spec 003 FR-019) — the proven ~6,000-token sweet spot
-/// for the smallest tier — so a single-chunk plan is byte-identical to the
-/// old behavior.
-pub const CHUNK_CHAR_TARGET: usize = 24_000;
+/// Section size in UTF-8 characters for zones whose answer is short compared
+/// with the text. The context window holds the section and the answer; 24,000
+/// left about 950 tokens for the answer (spec 054).
+pub const CHUNK_CHAR_TARGET: usize = 16_000;
 
-/// The user-facing cap (clarified 2026-06-04): at most 12 chunks per run,
-/// bounding worst-case wall clock at ~30 minutes on the slowest tier.
-/// Chunking OWNS this cap (analyze F1) — boundary-aware chunks average
-/// below `CHUNK_CHAR_TARGET`, so a capped extraction can still yield more
-/// than 12 raw slices; the first 12 are kept and `was_capped` is set.
-pub const MAX_CHUNKS: usize = 12;
+/// Section size for zones that return the whole text, where the answer needs
+/// as much room as the section.
+pub const CONCAT_CHUNK_CHAR_TARGET: usize = 8_000;
+
+/// Safety limit. The 288,000-character extraction limit gives at most 36 full
+/// sections; the rest is slack for sections cut early at a paragraph.
+pub const MAX_CHUNKS: usize = 48;
+
+/// A section shorter than this is not split again.
+const MIN_SPLIT_CHARS: usize = 1_000;
 
 /// How a zone's per-chunk results become the final output (spec FR-004).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,16 @@ pub enum CombineStrategy {
     /// Never chunked — the input is user instructions, not a document
     /// (Generera).
     Exempt,
+}
+
+impl CombineStrategy {
+    /// Largest section to send in one model pass.
+    pub fn chunk_chars(self) -> usize {
+        match self {
+            CombineStrategy::Concat => CONCAT_CHUNK_CHAR_TARGET,
+            _ => CHUNK_CHAR_TARGET,
+        }
+    }
 }
 
 impl ZoneId {
@@ -68,7 +81,7 @@ impl ZoneId {
 #[derive(Debug)]
 pub struct ChunkPlan {
     /// 1..=MAX_CHUNKS contiguous slices in document order, each at most
-    /// `CHUNK_CHAR_TARGET` chars and never whitespace-only.
+    /// the requested number of chars and never whitespace-only.
     pub chunks: Vec<String>,
     /// True iff a tail beyond chunk `MAX_CHUNKS` was dropped. Drives the
     /// truncation disclaimer together with extraction's `was_truncated`
@@ -94,9 +107,9 @@ const SWEDISH_ABBREVIATIONS: [&str; 15] = [
 /// Chunks are contiguous slices: joining them in order reproduces the
 /// processed prefix of `text` exactly (the whole text when `was_capped`
 /// is false).
-pub fn split_into_chunks(text: &str) -> ChunkPlan {
+pub fn split_into_chunks(text: &str, limit: usize) -> ChunkPlan {
     // Fast path: fits in one pass — identity chunk, today's behavior.
-    if char_count_at_most(text, CHUNK_CHAR_TARGET) {
+    if char_count_at_most(text, limit) {
         return ChunkPlan {
             chunks: vec![text.to_string()],
             was_capped: false,
@@ -108,12 +121,12 @@ pub fn split_into_chunks(text: &str) -> ChunkPlan {
 
     while start < text.len() && chunks.len() < MAX_CHUNKS {
         let remaining = &text[start..];
-        if char_count_at_most(remaining, CHUNK_CHAR_TARGET) {
+        if char_count_at_most(remaining, limit) {
             push_non_blank(&mut chunks, remaining);
             start = text.len();
             break;
         }
-        let cut = find_cut(remaining);
+        let cut = find_cut(remaining, limit);
         push_non_blank(&mut chunks, &remaining[..cut]);
         start += cut;
     }
@@ -122,6 +135,30 @@ pub fn split_into_chunks(text: &str) -> ChunkPlan {
         was_capped: start < text.len(),
         chunks,
     }
+}
+
+/// Split a section that turned out too long for one pass, near its middle.
+/// `None` when it is already short: then its length is not the problem.
+pub fn split_in_two(section: &str) -> Option<(String, String)> {
+    let chars = section.chars().count();
+    if chars < MIN_SPLIT_CHARS {
+        return None;
+    }
+    let mut cut = find_cut(section, chars / 2);
+    // An early paragraph break would leave the second half almost as long.
+    if section[..cut].chars().count() < chars / 4 {
+        let half = byte_at_char(section, chars / 2);
+        cut = section[..half]
+            .rfind(char::is_whitespace)
+            .and_then(|p| section[p..].chars().next().map(|c| p + c.len_utf8()))
+            .filter(|&c| section[..c].chars().count() >= chars / 4)
+            .unwrap_or(half);
+    }
+    let (first, second) = section.split_at(cut);
+    if first.trim().is_empty() || second.trim().is_empty() {
+        return None;
+    }
+    Some((first.to_string(), second.to_string()))
 }
 
 /// Deterministic in-order join for `Concat` zones.
@@ -170,12 +207,12 @@ fn push_non_blank(chunks: &mut Vec<String>, slice: &str) {
 }
 
 /// Find the cut (byte offset, 0 < cut <= the TARGET-char boundary) for the
-/// next chunk of `s`, which is known to exceed `CHUNK_CHAR_TARGET` chars.
+/// next chunk of `s`, which is known to exceed `limit` chars.
 /// Cascade: paragraph → sentence → whitespace → char boundary. A candidate
 /// that would produce a whitespace-only chunk falls through to the next
 /// strategy.
-fn find_cut(s: &str) -> usize {
-    let limit_byte = byte_at_char(s, CHUNK_CHAR_TARGET);
+fn find_cut(s: &str, limit: usize) -> usize {
+    let limit_byte = byte_at_char(s, limit);
     let window = &s[..limit_byte];
 
     // 1. Paragraph: cut after the last "\n\n" in the window (the separator
@@ -398,7 +435,7 @@ mod tests {
     #[test]
     fn g2_short_text_is_single_identity_chunk() {
         let text = "Ett kort dokument.\n\nMed två stycken.";
-        let plan = split_into_chunks(text);
+        let plan = split_into_chunks(text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), 1);
         assert_eq!(plan.chunks[0], text);
         assert!(!plan.was_capped);
@@ -408,7 +445,7 @@ mod tests {
     #[test]
     fn g2_text_exactly_at_target_is_single_chunk() {
         let text = "a".repeat(CHUNK_CHAR_TARGET);
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), 1);
         assert!(!plan.was_capped);
     }
@@ -418,7 +455,7 @@ mod tests {
         // Paragraph boundary near the middle so the split is structure-aware.
         let half = "b".repeat(12_001);
         let text = format!("{half}\n\n{half}"); // 24_004 chars total
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), 2);
         assert!(!plan.was_capped);
         // G3: join reproduces the input exactly.
@@ -433,7 +470,7 @@ mod tests {
             .map(|_| para.clone())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert!(plan.chunks.len() > 1, "expected multi-chunk plan");
         assert!(!plan.was_capped);
         assert_eq!(plan.chunks.concat(), text, "G3: lossless in-order cover");
@@ -445,12 +482,12 @@ mod tests {
 
     #[test]
     fn paragraph_boundary_preferred() {
-        // One paragraph of 20k, then one of 20k — cut must land exactly at
+        // One paragraph of 12k, then one of 12k — cut must land exactly at
         // the "\n\n" boundary (after it), not mid-paragraph.
-        let p1 = "x".repeat(20_000);
-        let p2 = "y".repeat(20_000);
+        let p1 = "x".repeat(12_000);
+        let p2 = "y".repeat(12_000);
         let text = format!("{p1}\n\n{p2}");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), 2);
         assert_eq!(plan.chunks[0], format!("{p1}\n\n"));
         assert_eq!(plan.chunks[1], p2);
@@ -458,16 +495,16 @@ mod tests {
 
     #[test]
     fn g4_ceiling_caps_at_max_chunks_and_flags() {
-        // 13 paragraphs of ~23.9k chars each — each becomes its own chunk;
-        // the 13th must be dropped and flagged.
-        let para = "z".repeat(23_900);
-        let text = (0..13)
+        // Each paragraph becomes its own chunk; the one past the limit must
+        // be dropped and flagged.
+        let para = "z".repeat(15_900);
+        let text = (0..MAX_CHUNKS + 1)
             .map(|_| para.clone())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), MAX_CHUNKS);
-        assert!(plan.was_capped, "tail beyond 12 chunks must set was_capped");
+        assert!(plan.was_capped, "tail beyond the limit must set was_capped");
         // The kept chunks still cover a prefix losslessly.
         let prefix = plan.chunks.concat();
         assert!(text.starts_with(&prefix));
@@ -475,14 +512,14 @@ mod tests {
 
     #[test]
     fn g4_exactly_max_chunks_not_capped() {
-        let para = "w".repeat(23_900);
-        let text = (0..12)
+        let para = "w".repeat(15_900);
+        let text = (0..MAX_CHUNKS)
             .map(|_| para.clone())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), MAX_CHUNKS);
-        assert!(!plan.was_capped, "exactly 12 chunks is within the cap");
+        assert!(!plan.was_capped, "exactly at the limit is within it");
         assert_eq!(plan.chunks.concat(), text);
     }
 
@@ -492,7 +529,7 @@ mod tests {
         // sentence terminator, not mid-sentence.
         let sentence = "Domstolen fann att kärandens talan skulle bifallas i denna del. ";
         let text = sentence.repeat(470); // ~30k chars, no "\n\n"
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert!(plan.chunks.len() >= 2);
         assert!(
             plan.chunks[0].ends_with(". "),
@@ -510,7 +547,7 @@ mod tests {
         let filler = "ord ".repeat(5_990); // 23_960 chars
         let text = format!("{filler}t.ex. resten av meningen fortsätter här utan punkt och sedan kommer mer text som fyller på ordentligt mycket mer");
         assert!(text.chars().count() > CHUNK_CHAR_TARGET);
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         // The first chunk must not end with the abbreviation's dot+space —
         // whitespace fallback (after "t.ex. " is rejected) cuts at a plain
         // space instead.
@@ -525,7 +562,7 @@ mod tests {
     fn single_letter_initials_do_not_end_sentences() {
         let filler = "ord ".repeat(5_995);
         let text = format!("{filler}advokat J. Olofsson företrädde käranden i målet och mer text följer här tills gränsen passeras ordentligt");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert!(
             !plan.chunks[0].trim_end().ends_with("J."),
             "initial guard failed: chunk ends with J."
@@ -537,7 +574,7 @@ mod tests {
     fn whitespace_fallback_for_sentence_free_text() {
         // 30k chars of space-separated tokens with NO sentence terminators.
         let text = "juridik ".repeat(3_750); // 30k chars
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert!(plan.chunks.len() >= 2);
         assert!(
             plan.chunks[0].ends_with(' '),
@@ -550,7 +587,7 @@ mod tests {
     fn g6_char_fallback_is_utf8_safe_on_whitespace_free_swedish() {
         // Pathological: 30k Swedish multi-byte chars, no whitespace at all.
         let text = "åäö".repeat(10_000); // 30k chars, 60k bytes
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.len(), 2);
         assert_eq!(plan.chunks[0].chars().count(), CHUNK_CHAR_TARGET);
         assert_eq!(plan.chunks.concat(), text, "no mid-char corruption");
@@ -565,13 +602,43 @@ mod tests {
             .map(|_| para.clone())
             .collect::<Vec<_>>()
             .join("\n\n\n");
-        let plan = split_into_chunks(&text);
+        let plan = split_into_chunks(&text, CHUNK_CHAR_TARGET);
         for c in &plan.chunks {
             assert!(!c.trim().is_empty());
         }
     }
 
     // ===== combine_strategy mapping (contracts §2) =====
+
+    #[test]
+    fn halves_rejoin_to_the_section_and_both_shrink() {
+        let prose = "Hyresvärden ska underrätta hyresgästen. ".repeat(200);
+        let early_break = format!("Rubrik\n\n{}", "ord ".repeat(2_000));
+        let unbroken = "ö".repeat(5_000);
+        for text in [prose, early_break, unbroken] {
+            let (a, b) = split_in_two(&text).expect("long enough");
+            assert_eq!(format!("{a}{b}"), text);
+            let total = text.chars().count();
+            for half in [a, b] {
+                let n = half.chars().count();
+                assert!(n >= total / 5 && n <= total * 4 / 5, "{n} of {total}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_or_blank_sections_are_not_split() {
+        assert!(split_in_two(&"a".repeat(MIN_SPLIT_CHARS - 1)).is_none());
+        assert!(split_in_two(&"a".repeat(MIN_SPLIT_CHARS)).is_some());
+        assert!(split_in_two(&" ".repeat(MIN_SPLIT_CHARS)).is_none());
+    }
+
+    #[test]
+    fn whole_text_zones_get_smaller_sections() {
+        assert_eq!(ZoneId::TillEngelska.combine_strategy().chunk_chars(), 8_000);
+        assert_eq!(ZoneId::Anonymisera.combine_strategy().chunk_chars(), 8_000);
+        assert_eq!(ZoneId::Sammanfatta.combine_strategy().chunk_chars(), 16_000);
+    }
 
     #[test]
     fn combine_strategy_mapping_pinned() {
@@ -774,5 +841,30 @@ mod tests {
     fn aggregate_fallback_for_non_aggregate_zone_is_concat() {
         let parts = vec!["a".to_string(), "b".to_string()];
         assert_eq!(merge_aggregate(ZoneId::Sammanfatta, &parts), "a\n\nb");
+    }
+
+    proptest::proptest! {
+        /// Whatever the text and size, no character is lost or moved, and
+        /// every split makes progress.
+        #[test]
+        fn prop_sections_and_halves_rejoin(
+            words in proptest::collection::vec("[a-zåäö.!? \\n]{1,40}", 1..400),
+            limit in 50usize..3_000,
+        ) {
+            let text = words.concat();
+            proptest::prop_assume!(!text.trim().is_empty());
+            let plan = split_into_chunks(&text, limit);
+            for c in &plan.chunks {
+                proptest::prop_assert!(c.chars().count() <= limit);
+            }
+            if !plan.was_capped {
+                let squash = |s: &str| s.split_whitespace().collect::<String>();
+                proptest::prop_assert_eq!(squash(&plan.chunks.concat()), squash(&text));
+            }
+            if let Some((a, b)) = split_in_two(&text) {
+                proptest::prop_assert_eq!(format!("{}{}", a, b), text);
+                proptest::prop_assert!(!a.is_empty() && !b.is_empty());
+            }
+        }
     }
 }

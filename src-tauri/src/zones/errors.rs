@@ -55,6 +55,11 @@ pub enum ZoneFailure {
     #[error("AI-motorn svarade inte — försök igen")]
     ModelError,
 
+    /// Spec 054 — the model's answer was cut off and the text could not be
+    /// split further. The incomplete answer is never written.
+    #[error("Svaret blev inte komplett. Försök igen med ett kortare dokument.")]
+    AnswerIncomplete,
+
     /// Edge case — filesystem rejected the sidecar write.
     #[error("Kunde inte spara sammanfattningen")]
     SaveError,
@@ -108,6 +113,7 @@ impl ZoneFailure {
             ZoneFailure::PasswordProtected => "password_protected",
             ZoneFailure::EmptyText => "empty_text",
             ZoneFailure::ModelError => "model_error",
+            ZoneFailure::AnswerIncomplete => "answer_incomplete",
             ZoneFailure::SaveError => "save_error",
             ZoneFailure::NoExtractableText => "no_extractable_text",
             ZoneFailure::UnsupportedEncoding => "unsupported_encoding",
@@ -132,6 +138,7 @@ mod tests {
         ZoneFailure::PasswordProtected,
         ZoneFailure::EmptyText,
         ZoneFailure::ModelError,
+        ZoneFailure::AnswerIncomplete,
         ZoneFailure::SaveError,
         ZoneFailure::NoExtractableText,
         ZoneFailure::UnsupportedEncoding,

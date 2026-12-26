@@ -160,8 +160,8 @@ def sc029_chunk_ceiling():
         calls = generated(fake)
     notice = next((l for l in result.splitlines() if "Bara början av dokumentet bearbetades" in l), None)
     assert notice, f"no disclaimer in the result: {result[:300]!r}"
-    assert calls == 13, f"expected 12 parts + 1 combine, saw {calls}"
-    return {"SC-029": f"12 parts processed, result says “{notice.strip()[:120]}”"}
+    assert calls > 18, f"expected at least 18 parts and a combine pass, saw {calls}"
+    return {"SC-029": f"{calls - 1} parts processed, result says “{notice.strip()[:120]}”"}
 
 
 def sc072_sc071_picker():
@@ -240,7 +240,26 @@ def sc106_multichunk_anonymise():
     return {"SC-106": f"{calls} parts, result opens with “{notice.strip()[:140]}”"}
 
 
+def sc168_cut_off_answer():
+    cut = {"text": "HALV", "done_reason": "length"}
+    zone = "Till engelska"
+    doc = make_file("avtal.txt", SENTENCE * 60)
+    with Fake(generate=[cut, {"text": "PART ONE."}, {"text": "PART TWO."}]) as fake, App(fake.url) as app:
+        app.ready().drop(zone, doc)
+        result = wait_output(doc, 30)[0].read_text()
+        assert generated(fake) == 3
+    assert "PART ONE.\n\nPART TWO." in result and "HALV" not in result, result
+    doc = make_file("kort.txt", SENTENCE)
+    with Fake(generate=[cut]) as fake, App(fake.url) as app:
+        app.ready().drop(zone, doc)
+        said = app.zone_says(zone, "Svaret blev inte komplett. Försök igen med ett kortare dokument.", 15)
+        time.sleep(1)
+        assert not outputs(doc), "an incomplete answer was written"
+    return {"SC-168": f"cut-off section split in two, both halves in the file; one that cannot be split: “{said}”, no file"}
+
+
 CHECKS = [
+    (["SC-168"], sc168_cut_off_answer),
     (["SC-005", "SC-071"], sc005_sc071_engine_not_ready),
     (["SC-006"], sc006_unsupported_format),
     (["SC-009", "SC-149", "SC-008"], sc009_sc149_double_drop),

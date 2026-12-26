@@ -6,6 +6,13 @@ Formatet följer [Keep a Changelog](https://keepachangelog.com/sv/1.1.0/), och p
 
 ## [Unreleased]
 
+### Fixed
+- **Långa dokument översätts nu i sin helhet.** Till engelska, Till svenska, Förenkla och Anonymisera kunde tappa en stor del av texten i dokument längre än några sidor, och zonen visade ändå att allt var klart. Har du kört ett längre dokument i en tidigare version bör du köra det igen.
+- Appen upptäcker nu när AI-motorn inte hinner skriva klart. Då delas texten upp och körs igen. Går det ändå inte får du ett felmeddelande i stället för en ofullständig fil.
+
+### Security
+- **Dokument kan inte längre skickas via en webbproxy.** Hade datorn en proxy inställd gick trafiken till den lokala AI-motorn genom den, med dokumentets text. Nu går den alltid direkt till motorn på din egen dator.
+
 ## [0.6.1] - 2026-12-26
 
 ### Fixed

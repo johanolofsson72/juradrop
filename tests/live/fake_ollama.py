@@ -6,7 +6,7 @@ Only the engine is fake; the app under test is the real JuraDrop.app.
   GET  /api/tags      models listed in state["models"]
                       (after state["tags_delay"] s, or state["tags_status"] if not 200)
   POST /api/generate  state["generate"]: list of steps, the last one repeats
-                      {"text": str, "delay": s} | {"status": 500} | {"drop": true}
+                      {"text": str, "delay": s, "done_reason": str} | {"status": 500} | {"drop": true}
   POST /api/pull      state["pull"]: list of steps, one list per call, last repeats
                       {"line": {...}} | {"sleep": s} | {"drop": true} | {"hang": true}
                       {"gate": name} waits until the name is in state["open"]
@@ -95,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.abort()
             if "status" in step:
                 return self.reply({"error": "model runner has unexpectedly stopped"}, step["status"])
-            return self.reply({"model": body.get("model"), "response": step["text"], "done": True})
+            return self.reply({"model": body.get("model"), "response": step["text"], "done": True,
+                               "done_reason": step.get("done_reason", "stop")})
         except (BrokenPipeError, ConnectionResetError):
             return None  # the app cancelled
 

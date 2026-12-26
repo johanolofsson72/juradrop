@@ -10,7 +10,7 @@ mod common;
 use std::time::Duration;
 
 use common::{long_doc_with_sentinels, ok_generate, ChunkedSetup};
-use juradrop_lib::zones::chunking::split_into_chunks;
+use juradrop_lib::zones::chunking::{split_into_chunks, CONCAT_CHUNK_CHAR_TARGET};
 use juradrop_lib::zones::ZoneId;
 
 const SETTLE: Duration = Duration::from_secs(10);
@@ -97,13 +97,13 @@ async fn fabricated_pii_in_model_output_still_warns() {
 async fn multi_chunk_scrub_keeps_global_placeholder_indices() {
     // Same phone planted at the very start AND the very end (boundary
     // positions, T010); a distinct phone in the middle.
-    let mut doc = long_doc_with_sentinels(30_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
+    let mut doc = long_doc_with_sentinels(15_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
     doc.insert_str(0, &format!("Ring {PHONE_A} först. "));
     let mid = doc.len() / 2;
     doc.insert_str(mid, &format!(" Växel: {PHONE_B}. "));
     doc.push_str(&format!(" Ring {PHONE_A} igen sist."));
 
-    let plan = split_into_chunks(&doc);
+    let plan = split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET);
     assert!(plan.chunks.len() >= 2, "fixture must be multi-chunk");
 
     let n = plan.chunks.len();
@@ -237,11 +237,11 @@ async fn anonymisera_collapses_whole_address_line() {
 #[tokio::test]
 async fn multi_chunk_whole_line_keeps_global_index() {
     let line = format!("{STREET_A}, {POSTNR_A} Stockholm");
-    let mut doc = long_doc_with_sentinels(30_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
+    let mut doc = long_doc_with_sentinels(15_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
     doc.insert_str(0, &format!("Bor på {line}. "));
     doc.push_str(&format!(" Äger {line} likaså."));
 
-    let plan = split_into_chunks(&doc);
+    let plan = split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET);
     assert!(plan.chunks.len() >= 2, "fixture must be multi-chunk");
     let n = plan.chunks.len();
     let templates = (0..n).map(|i| ok_generate(&format!("Del {i}."))).collect();
@@ -258,10 +258,13 @@ async fn multi_chunk_whole_line_keeps_global_index() {
         assert!(!p.contains(STREET_A), "raw street leaked");
         assert!(!p.contains(POSTNR_A), "raw postnummer leaked");
     }
+    // Scrubbing shortens the text, so there can be fewer sections than in the
+    // raw document.
+    assert!(prompts.len() >= 2);
     // The same full line in the first and last chunk → same [Adress N] index.
     assert!(prompts[0].contains("[Adress 1]"));
     assert!(
-        prompts[n - 1].contains("[Adress 1]"),
+        prompts[prompts.len() - 1].contains("[Adress 1]"),
         "last chunk must reuse the same index for the same address line"
     );
 }
@@ -295,13 +298,13 @@ async fn other_zone_gets_raw_whole_address_line() {
 async fn multi_chunk_scrub_keeps_global_postnummer_indices() {
     // Same postnummer at the start AND end (boundary positions); a distinct
     // one in the middle — proves the registry is global, not per-chunk.
-    let mut doc = long_doc_with_sentinels(30_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
+    let mut doc = long_doc_with_sentinels(15_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
     doc.insert_str(0, &format!("Postort {POSTNR_A} först. "));
     let mid = doc.len() / 2;
     doc.insert_str(mid, &format!(" Annan ort: {POSTNR_B}. "));
     doc.push_str(&format!(" Postort {POSTNR_A} igen sist."));
 
-    let plan = split_into_chunks(&doc);
+    let plan = split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET);
     assert!(plan.chunks.len() >= 2, "fixture must be multi-chunk");
 
     let n = plan.chunks.len();
@@ -394,13 +397,13 @@ async fn anonymisera_scrubs_street_addresses_and_full_phone() {
 
 #[tokio::test]
 async fn multi_chunk_scrub_keeps_global_street_indices() {
-    let mut doc = long_doc_with_sentinels(30_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
+    let mut doc = long_doc_with_sentinels(15_000, &["MITT-AVSNITT", "SLUT-AVSNITT"]);
     doc.insert_str(0, &format!("Adressen {STREET_A} först. "));
     let mid = doc.len() / 2;
     doc.insert_str(mid, &format!(" Annan: {STREET_B}. "));
     doc.push_str(&format!(" Åter {STREET_A} sist."));
 
-    let plan = split_into_chunks(&doc);
+    let plan = split_into_chunks(&doc, CONCAT_CHUNK_CHAR_TARGET);
     assert!(plan.chunks.len() >= 2, "fixture must be multi-chunk");
 
     let n = plan.chunks.len();

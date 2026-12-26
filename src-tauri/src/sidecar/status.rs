@@ -82,6 +82,8 @@ impl From<&ClientError> for UserVisibleStatus {
             ClientError::Json(_) => UserVisibleStatus::FelModellnedladdningAvbroten,
             ClientError::Timeout => UserVisibleStatus::FelModellnedladdningAvbroten,
             ClientError::EmptyResponse => UserVisibleStatus::FelModellnedladdningAvbroten,
+            // Only document jobs meet this one; the zone shows its own message.
+            ClientError::TooLong => UserVisibleStatus::FelOvantat,
             ClientError::DiskFull => UserVisibleStatus::FelDiskFull,
         }
     }

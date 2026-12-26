@@ -140,7 +140,7 @@ fn progress_hints_are_integer_only_format_strings() {
     // loop integers — never a slice of document text.
     let prod = production_region(DISPATCH_SRC);
     assert!(
-        prod.contains("\"Bearbetar del {} av {n}…\""),
+        prod.contains("\"Bearbetar del {} av {total}…\""),
         "per-part progress hint changed — re-verify it stays content-free"
     );
     assert!(
