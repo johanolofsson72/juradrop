@@ -6,6 +6,8 @@ Formatet följer [Keep a Changelog](https://keepachangelog.com/sv/1.1.0/), och p
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-26
+
 ### Fixed
 - **JuraDrop fungerar nu på datorer där Ollama inte redan är installerat.** Den inbyggda AI-motorn kraschade vid start på grund av en felaktig inställning.
 - Förloppet för modellhämtningen gäller nu hela modellen. Tidigare gick mätaren till 100 % efter den första filen och började sedan om från noll.
