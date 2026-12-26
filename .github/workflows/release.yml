@@ -158,7 +158,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag }}
         run: |
-          gh release download "$TAG" -p latest.json
+          gh release download "$TAG" -p latest.json --clobber
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/JuraDrop_${TAG#v}_universal.app.tar.gz"
           # The app refuses an update that needs a newer macOS (spec 049).
           min=$(jq -r '.bundle.macOS.minimumSystemVersion' src-tauri/tauri.conf.json)
