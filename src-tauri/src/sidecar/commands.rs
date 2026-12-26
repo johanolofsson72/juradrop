@@ -14,7 +14,7 @@ use chrono::Utc;
 use parking_lot::RwLock;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::client::{OllamaClient, PullEvent};
+use super::client::{ClientError, OllamaClient, PullEvent};
 use super::consent::{self, ConsentRecord};
 use super::disk_space;
 use super::log_safe::Redacted;
@@ -132,9 +132,7 @@ pub fn tags_retry_backoff(attempt: u32) -> Duration {
     Duration::from_secs(u64::from(attempt))
 }
 
-async fn list_tags_with_retry(
-    state: &AppState,
-) -> Result<Vec<String>, crate::sidecar::client::ClientError> {
+async fn list_tags_with_retry(state: &AppState) -> Result<Vec<String>, ClientError> {
     let mut attempt = 1;
     loop {
         match state.client.list_tags().await {
@@ -200,6 +198,12 @@ impl AppState {
     /// Spec 004 — convenience accessor for a single zone by id.
     pub fn zone(&self, id: ZoneId) -> Option<&Arc<crate::zones::sammanfatta::DropZone>> {
         self.zones.get(&id)
+    }
+
+    /// The one readiness truth, the same one the window shows: engine up AND
+    /// model known to be there. Drops are refused until then (FR-012).
+    pub fn is_ready(&self) -> bool {
+        self.snapshot().visible == UserVisibleStatus::Klar
     }
 
     pub fn snapshot(&self) -> AppStatus {
@@ -294,6 +298,9 @@ pub fn spawn_pull_task(app: AppHandle, state: AppState) {
                     eprintln!("[juradrop] pull failed: {err}");
                     *state.model_status.write() = ModelStatus::DownloadFailed;
                     *state.progress.write() = None;
+                    if matches!(err, ClientError::DiskFull) {
+                        *state.error_override.write() = Some(UserVisibleStatus::FelDiskFull);
+                    }
                     emit_status(&app, &state.snapshot());
                 }
             }
@@ -525,7 +532,7 @@ pub async fn dispatch_to_zone(
         .cloned()
         .ok_or_else(|| format!("unknown zone_id: {zone_id:?}"))?;
     let client = state.client.clone();
-    let sidecar_ready = matches!(state.sidecar.status(), SidecarStatus::Ready);
+    let sidecar_ready = state.is_ready();
     // Spec 010 / T011 — pin the active model_id at dispatch time so
     // in-flight runs are immune to tier switches (FR-010 +
     // InFlightRunsImmuneToTierSwitch invariant).

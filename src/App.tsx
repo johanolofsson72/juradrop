@@ -1,7 +1,6 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { WelcomeCard } from '@/components/WelcomeCard';
 import { ActionErrorNotice } from '@/components/ActionErrorNotice';
-import { ConsentModal } from '@/components/ConsentModal';
 import { DropZone } from '@/components/DropZone';
 import { ZONE_ORDER } from '@/components/DropZone.identity';
 import { InstructionField } from '@/components/InstructionField';
@@ -40,7 +39,6 @@ import {
 
 // Root screen.
 //   spec 001: welcome card.
-//   spec 002: consent modal (FR-019).
 //   spec 003: first drop zone (Sammanfatta).
 //   spec 004: 2×3 grid of six drop zones + elementFromPoint routing
 //             for the OS-level drop event (FR-010a).
@@ -62,7 +60,44 @@ export async function dispatchDrop(zoneId: ZoneId, paths: string[]): Promise<voi
   }
 }
 
+function ZoneGrid() {
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-4 pt-12">
+      <WelcomeCard />
+      {/* Spec 051 — one tip per launch, or "Nytt i versionen" once
+          after an update. Only in the zone-grid path (never over the
+          wizard). */}
+      <StartupCard />
+      {/* Spec 041 — per-drop instruction "half-zone": steering for
+          the NEXT drop on any zone, pinned at dispatch time. */}
+      <InstructionField />
+      <ActionErrorNotice />
+      <section
+        aria-label="Drop-zoner"
+        className={[
+          'grid w-full gap-3',
+          'grid-cols-1',         // < 520 px (rare on desktop)
+          'sm:grid-cols-2',      // ≥ 520 px
+          'lg:grid-cols-3',      // ≥ 920 px (the canonical 3×3, 9 zones)
+        ].join(' ')}
+      >
+        {ZONE_ORDER.map((id) => (
+          <DropZone key={id} zoneId={id} />
+        ))}
+      </section>
+      {/* Spec 042 — the privacy colophon: rendered with the grid,
+          in every zone state (a standing fact, not a status). */}
+      <PrivacyBadge />
+    </div>
+  );
+}
+
+const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
 export function App() {
+  // Spec 049 — nothing is drawn until Rust has answered, so a returning user
+  // never sees the welcome screen and a new one never sees the zones.
+  const [statusKnown, setStatusKnown] = useState(() => !isTauri());
   const setStatus = useStatusStore((s) => s.setStatus);
   const setProgress = useStatusStore((s) => s.setProgress);
   const appearance = useAppearanceStore((s) => s.appearance);
@@ -87,7 +122,7 @@ export function App() {
     let disposed = false;
     const stops: Array<() => void> = [];
 
-    const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    const inTauri = isTauri();
 
     // Spec 026 — drives the per-zone hover highlight during an OS drag.
     // Tauri's OS-level drag-drop suppresses the WebView's HTML5 dragover,
@@ -118,6 +153,7 @@ export function App() {
       let sawEvent = false;
       const statusSub = subscribeStatus((next) => {
         sawEvent = true;
+        setStatusKnown(true);
         setStatus(next);
       });
       stops.push(disposable(statusSub));
@@ -125,9 +161,11 @@ export function App() {
         .then(() => getStatus())
         .then((seed) => {
           if (!disposed && !sawEvent) setStatus(seed);
+          setStatusKnown(true);
         })
         .catch(() => {
           // Pre-mount race: setup may still be initializing; events will catch up.
+          setStatusKnown(true);
         });
       stops.push(disposable(subscribeProgress(setProgress)));
 
@@ -172,13 +210,15 @@ export function App() {
   // ready. UpdateIndicator + UpdateRetryFootnote (spec 007 chrome)
   // stay mounted in both paths since they're top/bottom-right overlays.
   const wizardPhase = useWizardState();
+  let content: ReactNode = null;
+  if (statusKnown) content = wizardPhase === 'hidden' ? <ZoneGrid /> : <Wizard />;
 
   // Spec 010 — settings panel. Subscribe to persisted snapshot on
   // first mount; the panel-visibility hook owns the slide-in state
   // machine. The gear icon stays mounted in both wizard and zone-grid
   // paths but auto-disables itself while the wizard is up (FR-005a).
   useEffect(() => {
-    const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+    const inTauri = isTauri();
     if (inTauri) {
       ensureSettingsSubscription();
       // Spec 027 — hydrate + subscribe to on-demand tier downloads so an
@@ -213,38 +253,7 @@ export function App() {
 
   return (
     <main className="min-h-screen bg-background p-6 text-foreground">
-      {wizardPhase !== 'hidden' ? (
-        <Wizard />
-      ) : (
-        <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-4 pt-12">
-          <WelcomeCard />
-          {/* Spec 051 — one tip per launch, or "Nytt i versionen" once
-              after an update. Only in the zone-grid path (never over the
-              wizard). */}
-          <StartupCard />
-          {/* Spec 041 — per-drop instruction "half-zone": steering for
-              the NEXT drop on any zone, pinned at dispatch time. */}
-          <InstructionField />
-          <ActionErrorNotice />
-          <section
-            aria-label="Drop-zoner"
-            className={[
-              'grid w-full gap-3',
-              'grid-cols-1',         // < 520 px (rare on desktop)
-              'sm:grid-cols-2',      // ≥ 520 px
-              'lg:grid-cols-3',      // ≥ 920 px (the canonical 3×3, 9 zones)
-            ].join(' ')}
-          >
-            {ZONE_ORDER.map((id) => (
-              <DropZone key={id} zoneId={id} />
-            ))}
-          </section>
-          {/* Spec 042 — the privacy colophon: rendered with the grid,
-              in every zone state (a standing fact, not a status). */}
-          <PrivacyBadge />
-        </div>
-      )}
-      <ConsentModal />
+      {content}
       {/* Spec 007 — auto-updater UI. Fixed-positioned overlays, do
           not disturb the 2×3 grid layout. */}
       <UpdateIndicator />

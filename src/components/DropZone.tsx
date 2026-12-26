@@ -69,10 +69,14 @@ export function DropZone({ zoneId }: DropZoneProps) {
 
   // (state, failure, disabled) → the Swedish phrase the live region reads.
   const announcement = ((): string => {
-    if (disabled) return statusMessage(status);
+    // Before `disabled`: when the engine crashes, the lost document's error
+    // must show while the engine restarts.
     if (zoneSnap.state === 'error' && zoneSnap.failure) {
       return SWEDISH_ZONE_ERROR[zoneSnap.failure as ZoneFailure];
     }
+    if (disabled) return statusMessage(status);
+    // Spec 003 FR-015 — a second drop is refused while the job keeps running.
+    if (zoneSnap.failure === 'zone_busy') return SWEDISH_ZONE_ERROR.zone_busy;
     if (zoneSnap.progress_hint) return zoneSnap.progress_hint;
     if (zoneSnap.state === 'dragover') return `Släpp för att ${dragoverVerb(zoneId)}`;
     return identity.hintCopy;

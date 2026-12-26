@@ -88,12 +88,15 @@ export const useStatusStore = create<StatusStore>((set, get) => ({
   // Spec 050 FR-009 — never reject into a `void` call site: a failure is
   // logged for diagnostics and surfaced as a specific Swedish message.
   giveConsent: async () => {
+    // Set first: with the model already on disk the zones (and the startup
+    // card's one decision) can arrive before this call returns.
+    set({ consentGivenThisSession: true });
     try {
       await bridgeGive();
-      set({ consentGivenThisSession: true });
       get().clearActionFailure();
     } catch (err) {
       console.error('[juradrop] give_consent failed', err);
+      set({ consentGivenThisSession: false });
       get().reportActionFailure(ACTION_ERRORS.consent);
     }
   },

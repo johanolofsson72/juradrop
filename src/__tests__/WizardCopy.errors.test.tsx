@@ -111,6 +111,8 @@ describe('WIZARD_STRINGS cross-language drift (T005)', () => {
     expect(s).toContain('första gången');
     // Scoped, TRUE offline-after claim — explicitly allowlisted against
     // the overclaim guard (research R7): "efter det" bounds it.
-    expect(s).toContain('efter det fungerar allt utan nät');
+    expect(s).toContain('Efter det fungerar allt utan nät');
+    // Spec 049 — the source disclosure moved here from the old consent modal.
+    expect(s).toContain('från ollama.com');
   });
 });

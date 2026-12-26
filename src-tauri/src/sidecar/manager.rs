@@ -48,6 +48,19 @@ pub struct OllamaSidecar {
     self_weak: Weak<Self>,
 }
 
+/// Environment of the bundled engine. `tests/engine_env.rs` starts the real
+/// binary with it: Ollama panics at startup on a value it does not accept.
+pub const ENGINE_ENV: [(&str, &str); 3] = [
+    ("OLLAMA_HOST", "127.0.0.1:11434"),
+    // H1 hardening (audit M-4): pin the allowed browser origins to loopback
+    // instead of "", which has at times meant "use the defaults" (with `*`).
+    // JuraDrop itself sends no Origin header, so no browser needs access.
+    // The scheme is required; without it the engine never starts (spec 049).
+    ("OLLAMA_ORIGINS", "http://127.0.0.1"),
+    // Principle I: the engine must not be able to use Ollama's cloud models.
+    ("OLLAMA_NO_CLOUD", "1"),
+];
+
 impl OllamaSidecar {
     pub fn new() -> Arc<Self> {
         Arc::new_cyclic(|weak| Self {
@@ -121,18 +134,7 @@ impl OllamaSidecar {
                 SidecarError::Plugin(format!("sidecar lookup failed: {e}"))
             })?
             .args(["serve"])
-            .env("OLLAMA_HOST", "127.0.0.1:11434")
-            // H1 hardening (audit M-4): pin the allowed browser origins to
-            // loopback EXPLICITLY rather than the empty string. JuraDrop's
-            // frontend never calls Ollama from the WKWebView — every inference
-            // goes through the Rust reqwest client (no Origin header, not
-            // subject to CORS) — so no legitimate browser origin needs access.
-            // An explicit `127.0.0.1` is monotonically safer than `""`: across
-            // Ollama versions an empty value has at times meant "use the default
-            // origins" (which include `*`), so the empty string could silently
-            // expose this loopback Ollama to any local web page. The explicit
-            // value can only ever be MORE restrictive, never less.
-            .env("OLLAMA_ORIGINS", "127.0.0.1");
+            .envs(ENGINE_ENV);
 
         let (mut rx, child) = cmd.spawn().map_err(|e| {
             self.set_status(SidecarStatus::Crashed);

@@ -14,7 +14,7 @@
 import { useEffect, useRef } from 'react';
 
 import { ActionErrorNotice } from '@/components/ActionErrorNotice';
-import { useStatusStore } from '@/lib/status-store';
+import { statusMessage, useStatusStore } from '@/lib/status-store';
 import { WIZARD_STRINGS } from '@/lib/wizard-strings';
 
 export function WelcomeWizard() {
@@ -24,6 +24,10 @@ export function WelcomeWizard() {
   const cancelConsent = useStatusStore((s) => s.cancelConsent);
   const fortsattRef = useRef<HTMLButtonElement | null>(null);
   const sidecarReady = sidecar === 'ready';
+  // Spec 049: an engine that failed to start must say so, not "Förbereder…".
+  const engineError = useStatusStore((s) =>
+    s.status.visible.startsWith('fel_') ? statusMessage(s.status) : null,
+  );
 
   // FR-017 — focus Fortsätt on mount so Enter activates immediately.
   useEffect(() => {
@@ -108,7 +112,13 @@ export function WelcomeWizard() {
 
         <ActionErrorNotice className="mt-4" />
 
-        {!sidecarReady && (
+        {engineError && (
+          <p role="alert" className="mt-4 text-sm text-destructive">
+            {engineError}
+          </p>
+        )}
+
+        {!sidecarReady && !engineError && (
           <p className="mt-4 text-xs italic text-muted-foreground">
             {WIZARD_STRINGS.welcome_sidecar_helper}
           </p>

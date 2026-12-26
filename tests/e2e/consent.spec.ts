@@ -2,16 +2,14 @@ import { test, expect } from './support/fixtures';
 import { withCanned } from './support/canned-state';
 
 // US3 — the consent gate (privacy-load-bearing, FR-019 lineage) and its IPC
-// wiring. The modal is gated on visible='begar_samtycke' && consent='not_asked'
-// (which also shows the first-run wizard behind it — by design they are
-// coupled). The Radix consent dialog renders in a portal on top; we scope to
-// it by its title to avoid the wizard's own role="dialog".
+// wiring. The first-run wizard's welcome screen is the one consent surface;
+// spec 049 removed the older modal that covered it.
 
 test.use({
   canned: withCanned({
     status: {
       visible: 'begar_samtycke',
-      sidecar: 'starting',
+      sidecar: 'ready',
       model: 'not_present',
       progress_percent: null,
       consent: 'not_asked',
@@ -20,13 +18,14 @@ test.use({
 });
 
 function consentDialog(page: import('@playwright/test').Page) {
-  return page.getByRole('dialog').filter({ hasText: 'Ladda ner AI-modell' });
+  return page.getByRole('dialog').filter({ hasText: 'från ollama.com' });
 }
 
 test.describe('US3 — consent gate', () => {
-  test('shows the consent modal on begar_samtycke (AS1)', async ({ page }) => {
+  test('shows one consent surface on begar_samtycke (AS1)', async ({ page }) => {
     await page.goto('/');
     await expect(consentDialog(page)).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(1);
   });
 
   test('Fortsätt invokes give_consent (AS2)', async ({ page, juradrop }) => {

@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter};
 use tokio_util::sync::CancellationToken;
 
 use super::tier_map::ModelTier;
-use crate::sidecar::client::{ClientError, OllamaClient, PullEvent};
+use crate::sidecar::client::{is_disk_full, ClientError, OllamaClient, PullEvent};
 
 /// The one channel tier-download progress/terminal events ride on. Distinct
 /// from `juradrop://status` / `juradrop://progress` (which drive the global
@@ -187,13 +187,20 @@ pub fn categorise_failure(err: &ClientError) -> DownloadFailure {
 /// the network fallback.
 fn categorise_message(msg: &str) -> DownloadFailure {
     let m = msg.to_lowercase();
-    if m.contains("not found")
+    // Offline, Ollama says "pull model manifest: … dial tcp …: no such host":
+    // a network failure that also contains the "missing model" words below.
+    if ["dial tcp", "no such host", "proxyconnect", "timeout"]
+        .iter()
+        .any(|word| m.contains(word))
+    {
+        DownloadFailure::Network
+    } else if m.contains("not found")
         || m.contains("manifest")
         || m.contains("does not exist")
         || m.contains("no such")
     {
         DownloadFailure::NotFound
-    } else if m.contains("no space") || m.contains("disk full") || m.contains("enospc") {
+    } else if is_disk_full(msg) {
         DownloadFailure::DiskFull
     } else {
         DownloadFailure::Network
@@ -427,6 +434,18 @@ mod tests {
         );
         assert_eq!(
             categorise_message("pull model manifest: 412"),
+            DownloadFailure::NotFound
+        );
+        // Spec 049 / SC-142 — what a real Ollama says when offline.
+        assert_eq!(
+            categorise_message(
+                "pull model manifest: Get \"https://registry.ollama.ai/v2/library/gemma4/manifests/e2b-it-qat\": \
+                 dial tcp: lookup registry.ollama.ai: no such host"
+            ),
+            DownloadFailure::Network
+        );
+        assert_eq!(
+            categorise_message("pull model manifest: file does not exist"),
             DownloadFailure::NotFound
         );
     }

@@ -65,7 +65,6 @@ vi.mock('@/lib/tauri-bridge', async () => {
 });
 
 import { ActionErrorNotice } from '@/components/ActionErrorNotice';
-import { ConsentModal } from '@/components/ConsentModal';
 import { FirstRunProgress } from '@/components/FirstRunProgress';
 import { WelcomeWizard } from '@/components/WelcomeWizard';
 import { disposable } from '@/lib/listen-lifecycle';
@@ -273,30 +272,19 @@ describe('WelcomeWizard consent failures (FR-009)', () => {
   });
 });
 
-describe('ConsentModal consent failures (FR-009)', () => {
-  beforeEach(() => setStatus({ visible: 'begar_samtycke', consent: 'not_asked' }));
-
-  it('Fortsätt rejection shows the Swedish alert inside the dialog', async () => {
-    bridge.giveConsent.mockRejectedValueOnce(new Error('x'));
-    render(<ConsentModal />);
-    fireEvent.click(screen.getByRole('button', { name: 'Fortsätt' }));
-    await flush();
-    expect(screen.getByRole('alert')).toHaveTextContent(ACTION_ERRORS.consent);
+describe('FirstRunProgress engine failure (spec 049)', () => {
+  it('a dead engine offers no buttons that do nothing and no network advice', () => {
+    setStatus({ visible: 'fel_ovantat', sidecar: 'crashed', model: 'ready', consent: 'fortsatt' });
+    render(<FirstRunProgress />);
+    expect(screen.getByText(/Starta om JuraDrop/)).toBeInTheDocument();
+    expect(screen.queryByText(WIZARD_STRINGS.progress_error_retry)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Kontrollera nätverket/)).not.toBeInTheDocument();
   });
 
-  it('Avbryt rejection shows the Swedish alert inside the dialog', async () => {
-    bridge.cancelConsent.mockRejectedValueOnce(new Error('x'));
-    render(<ConsentModal />);
-    fireEvent.click(screen.getByRole('button', { name: 'Avbryt' }));
-    await flush();
-    expect(screen.getByRole('alert')).toHaveTextContent(ACTION_ERRORS.consent);
-  });
-
-  it('names the real download size (FR-006)', () => {
-    render(<ConsentModal />);
-    expect(screen.getByText(/från ollama\.com/)).toHaveTextContent(
-      `~${DEFAULT_MODEL_DOWNLOAD.label}`,
-    );
+  it('keeps the retry when the engine runs but its model list could not be read', () => {
+    setStatus({ visible: 'fel_ovantat', sidecar: 'ready', model: 'not_present', consent: 'fortsatt' });
+    render(<FirstRunProgress />);
+    expect(screen.getByText(WIZARD_STRINGS.progress_error_retry)).toBeInTheDocument();
   });
 });
 
@@ -389,6 +377,21 @@ describe('App listener lifecycle (FR-010)', () => {
     render(<App />);
     await flush();
     expect(useStatusStore.getState().status.visible).toBe('startar');
+  });
+
+  it('SC-047 — draws neither welcome nor zones until the first status arrives', async () => {
+    let resolveSeed!: (v: unknown) => void;
+    bridge.getStatus.mockReturnValueOnce(new Promise((r) => (resolveSeed = r)));
+    render(<App />);
+    await flush();
+    expect(screen.queryByText(WIZARD_STRINGS.welcome_title)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Drop-zoner')).not.toBeInTheDocument();
+    resolveSeed({
+      visible: 'startar', sidecar: 'starting', model: 'not_present', progress_percent: null, consent: 'fortsatt',
+    });
+    await flush();
+    expect(screen.queryByText(WIZARD_STRINGS.welcome_title)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Drop-zoner')).toBeInTheDocument();
   });
 
   it('a stale seed never overwrites a newer event', async () => {

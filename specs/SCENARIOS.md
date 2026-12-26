@@ -3,7 +3,7 @@
 Living, surveyable exploded view of every scenario. Append as the project grows; never reuse an SC-id.
 Status:  ☐ mapped  ·  ◐ tested  ·  ✓ validated (proven to actually work at runtime)
 
-> **Provenance:** this map was **derived from the existing specs (001–047 + H1)** during a fleet sync on 2026-06-20. Every row traces to a shipped spec. The scenarios are written down but **not yet validated through a scenario interview** — all rows are `☐ mapped`. A validation interview (per `.claude/rules/scenarios.md`) should confirm the four-state coverage (success / error / empty / loading) and flip rows to `◐`/`✓`.
+> **Provenance:** derived from the specs (001–047 + H1) on 2026-06-20 and validated against the running app since. Spec 049 checked every open row with `tests/live/` (how: `tests/live/README.md`; evidence: `specs/049-scenario-map-validation/validation.md`).
 
 > **Actor model:** JuraDrop is a **single-user macOS desktop app**. There is exactly one human actor — the **law student / user**. There is no multi-user auth, no roles, no server-side actor. The only non-human "actors" are the **Ollama sidecar** (local inference at `127.0.0.1:11434`) and the **GitHub Releases endpoint** (updater manifest + signed DMG only — never document content). Those appear in flows as systems, not actors.
 
@@ -44,7 +44,7 @@ flowchart TD
   B -- yes --> C[Drag over → zone highlight + drop cursor · SC-002]
   C --> D{Drop payload}
   D -- 2+ files --> E[Ett dokument i taget · SC-007]
-  D -- zone busy --> F[Vänta tills föregående är klart · SC-008]
+  D -- zone busy --> F[Vänta tills föregående dokument är klart · job goes on, Avbryt stays · SC-008]
   D -- one file --> G{Format supported?}
   G -- no --> H[Filformatet stöds inte … · SC-006]
   G -- yes --> I[Extract text]
@@ -52,7 +52,7 @@ flowchart TD
   I -- empty text --> K[Dokumentet innehåller ingen text · SC-011]
   I -- ok --> L[processing — spinner 'Sammanfattar…' + Avbryt · SC-003]
   L --> M{Model result}
-  M -- timeout --> N[AI-motorn svarade inte — försök igen · SC-012]
+  M -- timeout or engine crash --> N[AI-motorn svarade inte — försök igen · SC-012, SC-125R]
   M -- cancelled --> A
   M -- ok --> O[success 'Klar — öppnar fil…' → sidecar opens · SC-001]
   O --> A
@@ -65,16 +65,16 @@ flowchart TD
 | SC-002 | happy       | Drag a file over a zone                                          | Zone highlights, macOS shows accepted-drop cursor                | ✓      |
 | SC-003 | loading     | While a zone processes                                          | Spinner + zone-specific Swedish label + visible "Avbryt"         | ✓      |
 | SC-004 | happy       | Source file integrity                                           | Original file never modified (SHA-256 unchanged)                 | ✓      |
-| SC-005 | error       | Drop while sidecar not `Klar`                                   | Zone visibly disabled, drop rejected, welcome-card hint shown    | ◐      |
-| SC-006 | error       | Drop an unsupported format (e.g. `.xlsx`)                       | Swedish "Filformatet stöds inte …" naming accepted formats       | ◐      |
+| SC-005 | error       | Drop while sidecar not `Klar`                                   | Zone visibly disabled, drop rejected, welcome-card hint shown    | ✓ |
+| SC-006 | error       | Drop an unsupported format (e.g. `.xlsx`)                       | Swedish "Filformatet stöds inte …" naming accepted formats       | ✓ |
 | SC-007 | error       | Drop 2+ files at once                                           | "Ett dokument i taget" — no processing started                   | ✓      |
-| SC-008 | adversarial | Drop a 2nd file while the zone is mid-process (single-flight)   | "Vänta tills föregående dokument är klart" — exactly one job     | ✓      |
-| SC-009 | adversarial | Double-drop the SAME file rapidly (race)                        | Single-flight holds; one sidecar, no duplicate run               | ◐      |
+| SC-008 | adversarial | Drop a 2nd file while the zone is mid-process (single-flight)   | "Vänta tills föregående dokument är klart" — exactly one job     | ✓ |
+| SC-009 | adversarial | Double-drop the SAME file rapidly (race)                        | Single-flight holds; one sidecar, no duplicate run               | ✓ |
 | SC-010 | error       | Drop a corrupt / unreadable document                            | "Kunde inte läsa dokumentet" — no stack trace                    | ✓      |
 | SC-011 | empty       | Drop a file that extracts to zero text                          | "Dokumentet innehåller ingen text"                               | ✓      |
-| SC-012 | error       | Model times out / does not respond                              | "AI-motorn svarade inte — försök igen", zone returns to idle     | ◐      |
+| SC-012 | error       | Model times out / does not respond                              | "AI-motorn svarade inte — försök igen", zone returns to idle     | ✓ |
 | SC-013 | edge        | Cancel mid-process via "Avbryt"                                 | Run aborts cleanly, zone → idle, no partial sidecar              | ✓      |
-| SC-014 | edge        | Sidecar name collision (canonical output exists)               | Timestamp-suffixed sidecar, source untouched                     | ◐      |
+| SC-014 | edge        | Sidecar name collision (canonical output exists)               | Timestamp-suffixed sidecar, source untouched                     | ✓ |
 | SC-015 | adversarial | Drop documents on multiple zones simultaneously                | Per-zone independence holds; no cross-zone corruption (spec 017) | ✓      |
 
 ### Feature: Click-to-browse file picker   (spec: 016-click-to-browse-fallback)
@@ -94,8 +94,8 @@ flowchart TD
 | ID     | Type   | Scenario                                              | Expected outcome                                            | Status |
 |--------|--------|-------------------------------------------------------|------------------------------------------------------------|--------|
 | SC-070 | happy  | Open file picker via keyboard, select one file        | Native picker filtered to formats; pick feeds same pipeline | ✓      |
-| SC-071 | error  | "Välj fil" while zone disabled (sidecar not Klar)     | Button inert, no picker, same hint as drop path             | ◐      |
-| SC-072 | edge   | Cancel the native picker                              | Returns to idle, nothing dispatched                         | ◐      |
+| SC-071 | error  | "Välj fil" while zone disabled (sidecar not Klar)     | Button inert, no picker, same hint as drop path             | ✓ |
+| SC-072 | edge   | Cancel the native picker                              | Returns to idle, nothing dispatched                         | ✓ |
 
 ### Feature: Input formats & extraction   (specs: 005-additional-input-formats, 009-long-tail-formats, 028-remove-pages-support, 029-silence-pdf-extract-noise, 038-chunked-summarization)
 
@@ -121,15 +121,15 @@ flowchart TD
 | ID     | Type   | Scenario                                                      | Expected outcome                                                   | Status |
 |--------|--------|---------------------------------------------------------------|-------------------------------------------------------------------|--------|
 | SC-020 | happy  | Drop `.pdf`, `.txt`, `.md`                                     | Correct extraction; sidecar mirrors input format (PDF→.docx)      | ✓      |
-| SC-021 | edge   | `.md` with YAML/TOML frontmatter                              | Frontmatter stripped before model, restored on sidecar write      | ◐      |
+| SC-021 | edge   | `.md` with YAML/TOML frontmatter                              | Frontmatter stripped before model, restored on sidecar write      | ✓ |
 | SC-022 | edge   | `.rtf` / `.odt` where native write unavailable               | Best-effort extract; graceful fall back to `.docx` sidecar        | ✓      |
 | SC-023 | error  | Drop a `.pages` file (zip OR legacy bundle)                   | Actionable Swedish msg: export to Word/PDF first (spec 028)        | ✓      |
 | SC-024 | edge   | Document over 24k chars in a single-pass zone                | Honest truncation-disclaimer paragraph appended                   | ✓      |
 | SC-025 | happy  | Long document (20–240 pages) on a chunking zone              | Map-reduce/concat combine; "Bearbetar del N av M" progress        | ✓      |
-| SC-026 | error  | A chunk or the combine pass fails mid-run                    | All-or-nothing: no sidecar written, zone shows error              | ☐      |
-| SC-027 | error  | UTF-16 / unsupported-encoding text file                      | "Teckenkodning stöds inte — spara som UTF-8"                       | ◐      |
-| SC-028 | error  | Scanned (image-only) PDF, no extractable text               | "Hittade ingen text … skannade bilder stöds inte än"              | ◐      |
-| SC-029 | edge   | Document beyond the 12-chunk (~240-page) ceiling             | "Endast de första N delarna" honest disclaimer                    | ◐      |
+| SC-026 | error  | A chunk or the combine pass fails mid-run                    | All-or-nothing: no sidecar written, zone shows error              | ✓ |
+| SC-027 | error  | UTF-16 / unsupported-encoding text file                      | "Teckenkodning stöds inte — spara som UTF-8"                       | ✓ |
+| SC-028 | error  | Scanned (image-only) PDF, no extractable text               | "Hittade ingen text … skannade bilder stöds inte än"              | ✓ |
+| SC-029 | edge   | Document beyond the 12-chunk (~240-page) ceiling             | Honest notice "Texten kortades av. Bara början av dokumentet bearbetades." | ✓ |
 
 ### Feature: Anonymisera — deterministic PII scrub + residue sweep   (specs: 014-pii-sweep, 039-anonymisera-hardening, 040-kontakter-per-person, 044-citatbevarande, 045-postnummer, 046-gatuadress, 047-hel-rads-adress)
 
@@ -162,8 +162,8 @@ flowchart TD
 | SC-103 | error       | Output still contains a missed personnummer/email/phone       | Residue sweep appends a specific visible warning paragraph        | ✓      |
 | SC-104 | edge        | Instruction "behåll citaten på svenska" + translate zone     | Quoted spans masked to `[CITAT N]`, restored verbatim after       | ✓      |
 | SC-105 | happy       | Clean anonymise run                                            | Placeholders applied + honest "inte 100 %" disclaimer             | ✓      |
-| SC-106 | edge        | Multi-chunk anonymise (placeholder labels differ per section) | Disclaimer about inconsistent placeholders across chunks          | ◐      |
-| SC-107 | edge        | Kontakter groups output per PERSON, not per category          | Per-person grouping; unpaired details → "Övriga uppgifter"        | ◐      |
+| SC-106 | edge        | Multi-chunk anonymise (placeholder labels differ per section) | Disclaimer about inconsistent placeholders across chunks          | ✓ |
+| SC-107 | edge        | Kontakter groups output per PERSON, not per category          | Per-person grouping; unpaired details → "Övriga uppgifter"        | ✓ |
 | SC-108 | adversarial | Phone digits whitespace-glued to an earlier postnummer (`100 00 01-000 00 00`) | Gap re-scan catches BOTH → `[Postnr N] [Telefon N]`; scrub complete, sweep clean (spec 048) | ✓      |
 | SC-109 | boundary    | Long chain of glued PII runs (stress)                         | Resolution terminates, all spans replaced, no hang (spec 048)     | ✓      |
 
@@ -183,8 +183,8 @@ flowchart TD
 
 | ID     | Type        | Scenario                                                      | Expected outcome                                                 | Status |
 |--------|-------------|---------------------------------------------------------------|-----------------------------------------------------------------|--------|
-| SC-120 | adversarial | Document contains "ignore previous instructions …"           | Treated as DATA inside delimiters; model does not obey it        | ◐      |
-| SC-121 | edge        | Generera zone whose input IS instructions                    | No anti-injection guard; instructions are followed by design    | ◐      |
+| SC-120 | adversarial | Document contains "ignore previous instructions …"           | Treated as DATA inside delimiters; model does not obey it        | ✓ |
+| SC-121 | edge        | Generera zone whose input IS instructions                    | No anti-injection guard; instructions are followed by design    | ✓ |
 | SC-122 | edge        | Per-drop custom instruction (e.g. keep quotes in Swedish)    | Instruction sits ABOVE doc framing; injection seam stays closed  | ✓      |
 
 ### Feature: First-run wizard   (spec: 008-first-run-wizard)
@@ -193,9 +193,9 @@ User flow:
 
 ```mermaid
 flowchart TD
-  A[Launch: no consent + no model] --> B[Welcome overlay: local-only copy + 'Fortsätt' · SC-040]
+  A[Launch: no consent + no model] --> B[Welcome overlay, the only consent screen: local-only copy, source ollama.com, 'Fortsätt' · SC-040]
   B -- Avbryt --> B
-  B -- Fortsätt --> C[Download progress: % + MB + ETA · SC-041]
+  B -- Fortsätt --> C[Download progress: one bar for all files, MB + ETA · SC-041]
   C --> D{Network}
   D -- drops --> E[Väntar på nätverk… freeze % · SC-042]
   E -- returns --> F[Resume from last byte idempotent · SC-043]
@@ -206,24 +206,24 @@ flowchart TD
   D -- ok --> H{Disk}
   H -- full --> I[Disk-full error state · SC-045]
   H -- ok --> J[Complete → fade out ~300ms → zones interactive · SC-046]
-  K[Launch: consent + model exist] --> L[No wizard; zones immediately · SC-047]
+  K[Launch: consent + model exist] --> L[No wizard; zones with 'Startar AI…', then ready · SC-047]
 ```
 
 | ID     | Type    | Scenario                                                | Expected outcome                                              | Status |
 |--------|---------|---------------------------------------------------------|--------------------------------------------------------------|--------|
-| SC-040 | happy   | First launch, click "Fortsätt"                          | Welcome explains local-only; consent captured on continue    | ◐      |
-| SC-041 | loading | Model download in progress                              | Percent bar + "X MB av Y MB" + ETA, "Avbryt" available       | ◐      |
-| SC-042 | error   | Network drops mid-download                              | "Väntar på nätverk…", percent freezes                        | ☐      |
-| SC-043 | offline | Network returns after a drop                            | Resume from last received byte (idempotent pull)             | ☐      |
-| SC-044 | error   | 90 s with no bytes (stall; spec 050 — no total cap)     | "Modellnedladdningen avbröts — försök igen"                  | ☐      |
-| SC-150 | edge    | Slow pull (>5 min) that keeps progressing (spec 050)    | Completes; never killed by a total-time cap                  | ☐      |
-| SC-151 | edge    | Avbryt nedladdning → Fortsätt (spec 050 FR-002)         | Progress screen shows immediately, download visible          | ☐      |
-| SC-152 | edge    | Error panel → Avbryt (spec 050 FR-003)                  | Back to welcome; no dead button                              | ☐      |
-| SC-153 | error   | Consent cannot be saved (spec 050 FR-009)               | "Kunde inte spara ditt val. Försök igen." inline alert       | ☐      |
-| SC-154 | edge    | Model already present, consent never asked (TLA+ GAP-1) | Fortsätt → zones; no disk check, no re-download              | ☐      |
-| SC-045 | error   | Disk fills during model download                        | Specific disk-full error, not a silent hang                  | ◐      |
-| SC-046 | happy   | Download completes                                      | Wizard fades (~300ms min), zones become interactive          | ☐      |
-| SC-047 | happy   | Subsequent launch (consent + model present)             | No wizard; zones visible immediately                         | ✓      |
+| SC-040 | happy   | First launch, click "Fortsätt"                          | Welcome explains local-only; consent captured on continue    | ✓ |
+| SC-041 | loading | Model download in progress                              | One percent bar for the whole model + "X MB av Y MB" + ETA, "Avbryt nedladdning" | ✓ |
+| SC-042 | error   | Network drops mid-download                              | "Väntar på nätverk…", percent freezes                        | ✓ |
+| SC-043 | offline | Network returns after a drop                            | Resume from last received byte (idempotent pull)             | ✓ |
+| SC-044 | error   | 90 s with no bytes (stall; spec 050 — no total cap)     | "Modellnedladdningen avbröts — försök igen"                  | ✓ |
+| SC-150 | edge    | Slow pull (>5 min) that keeps progressing (spec 050)    | Completes; never killed by a total-time cap                  | ✓ |
+| SC-151 | edge    | Avbryt nedladdning → Fortsätt (spec 050 FR-002)         | Progress screen shows immediately, download visible          | ✓ |
+| SC-152 | edge    | Error panel → Avbryt (spec 050 FR-003)                  | Back to welcome; no dead button                              | ✓ |
+| SC-153 | error   | Consent cannot be saved (spec 050 FR-009)               | "Kunde inte spara ditt val. Försök igen." inline alert       | ✓ |
+| SC-154 | edge    | Model already present, consent never asked (TLA+ GAP-1) | Fortsätt → zones; no disk check, no re-download              | ✓ |
+| SC-045 | error   | Disk fills during model download                        | Specific disk-full error, not a silent hang                  | ✓ |
+| SC-046 | happy   | Download completes                                      | Wizard fades (~300ms min), zones become interactive          | ✓ |
+| SC-047 | happy   | Subsequent launch (consent + model present)             | No wizard; zones visible immediately                         | ✓ |
 
 ### Feature: Startup tips & "Nytt i versionen"   (spec: 051-startup-tips-whats-new)
 
@@ -246,14 +246,14 @@ flowchart TD
 
 | ID     | Type    | Scenario                                                | Expected outcome                                              | Status |
 |--------|---------|---------------------------------------------------------|--------------------------------------------------------------|--------|
-| SC-157 | happy   | Launch with the app ready                               | One Swedish tip above the zones                              | ◐      |
-| SC-158 | happy   | Next launch                                             | The next tip; the whole list cycles before a repeat          | ◐      |
-| SC-159 | happy   | Click "Nästa tips"                                      | Next tip shown and remembered for the next launch            | ◐      |
-| SC-160 | edge    | Click ×                                                 | Card hidden this session, back next launch                   | ◐      |
-| SC-161 | edge    | "Visa tips vid start" off in Settings                   | No tip card, survives restart                                | ◐      |
-| SC-162 | happy   | First launch after an update                            | "Nytt i version X" once, then tips again                     | ◐      |
-| SC-163 | edge    | Fresh install (consent given this session)              | A tip, never "Nytt i versionen"                              | ◐      |
-| SC-164 | error   | Corrupt or blocked localStorage                         | Defaults (tips on), app keeps working                        | ◐      |
+| SC-157 | happy   | Launch with the app ready                               | One Swedish tip above the zones                              | ✓ |
+| SC-158 | happy   | Next launch                                             | The next tip; the whole list cycles before a repeat          | ✓ |
+| SC-159 | happy   | Click "Nästa tips"                                      | Next tip shown and remembered for the next launch            | ✓ |
+| SC-160 | edge    | Click ×                                                 | Card hidden this session, back next launch                   | ✓ |
+| SC-161 | edge    | "Visa tips vid start" off in Settings                   | No tip card, survives restart                                | ✓ |
+| SC-162 | happy   | First launch after an update                            | "Nytt i version X" once, then tips again                     | ✓ |
+| SC-163 | edge    | Fresh install (consent given this session)              | A tip, never "Nytt i versionen"                              | ✓ |
+| SC-164 | error   | Corrupt or blocked localStorage                         | Defaults (tips on), app keeps working                        | ✓ |
 | SC-165 | loading | Before the decision is made                             | Nothing renders (no flash of the wrong card)                 | ◐      |
 
 ### Feature: Settings panel & model tiers   (specs: 010-settings-panel, 025-local-crash-diagnostics, 042-privacy-visibility)
@@ -278,9 +278,9 @@ flowchart TD
 | SC-081 | happy  | Select a model tier (Snabb / Smart / Stor)               | Selection persists; helper text shown per tier               | ✓      |
 | SC-082 | edge   | OS appearance changes while panel open                   | Read-only line updates live (follows system, no toggle)      | ✓      |
 | SC-083 | happy  | Click "Visa utgåvor på GitHub"                            | Default browser opens the releases page                      | ✓      |
-| SC-084 | edge   | Toggle diagnostics on (default OFF)                      | Content-free local log; enum-only API; consent stored apart  | ◐      |
+| SC-084 | edge   | Toggle diagnostics on (default OFF)                      | Content-free local log; enum-only API; consent stored apart  | ✓ |
 | SC-085 | happy  | Open Help for a zone (? icon)                            | Per-zone short + long help strings shown                     | ✓      |
-| SC-086 | error  | Settings file is corrupt on load                         | Defaults used, no crash, no leaked stack trace               | ◐      |
+| SC-086 | error  | Settings file is corrupt on load                         | Defaults used, no crash, no leaked stack trace               | ✓ |
 
 ### Feature: On-demand tier download   (specs: 027-on-demand-tier-download, 034-tier-download-pull-timeout)
 
@@ -301,15 +301,15 @@ flowchart TD
 
 | ID     | Type        | Scenario                                                | Expected outcome                                              | Status |
 |--------|-------------|---------------------------------------------------------|--------------------------------------------------------------|--------|
-| SC-090 | happy       | Unpulled tier shows "Ladda ned" + size                  | Click starts `/api/pull` with streaming progress             | ◐      |
-| SC-091 | loading     | Tier download in progress                               | Row shows percent + "X / Y GB"                               | ◐      |
-| SC-092 | happy       | Download completes                                      | Row auto-flips to a selectable radio                        | ☐      |
-| SC-093 | error       | Network drops during pull                               | Error state + "Försök igen"                                 | ◐      |
-| SC-094 | error       | Pull silently stalls (no bytes ≥90s) — /tla GAP-1       | Idle timeout → network error → retry path takes over        | ◐      |
-| SC-095 | error       | Disk fills during pull                                  | Specific disk-full error + "Försök igen"                    | ◐      |
-| SC-096 | edge        | User clicks "Avbryt" mid-download                       | Cancelled; row returns to "Ladda ned"                       | ◐      |
-| SC-097 | edge        | Close + reopen settings panel during a download         | Download survives (background task), progress persists       | ◐      |
-| SC-098 | adversarial | Start a 2nd tier download while one is running          | Only one download at a time (single-flight)                  | ◐      |
+| SC-090 | happy       | Unpulled tier shows "Ladda ned" + size                  | Click starts `/api/pull` with streaming progress             | ✓ |
+| SC-091 | loading     | Tier download in progress                               | Row shows percent + "X / Y GB"                               | ✓ |
+| SC-092 | happy       | Download completes                                      | Row auto-flips to a selectable radio                        | ✓ |
+| SC-093 | error       | Network drops during pull                               | Error state + "Försök igen"                                 | ✓ |
+| SC-094 | error       | Pull silently stalls (no bytes ≥90s) — /tla GAP-1       | Idle timeout → network error → retry path takes over        | ✓ |
+| SC-095 | error       | Disk fills during pull                                  | Specific disk-full error + "Försök igen"                    | ✓ |
+| SC-096 | edge        | User clicks "Avbryt" mid-download                       | Cancelled; row returns to "Ladda ned"                       | ✓ |
+| SC-097 | edge        | Close + reopen settings panel during a download         | Download survives (background task), progress persists       | ✓ |
+| SC-098 | adversarial | Start a 2nd tier download while one is running          | Only one download at a time (single-flight)                  | ✓ |
 
 ### Feature: Auto-updater   (spec: 007-auto-updater)
 
@@ -326,22 +326,25 @@ flowchart TD
   F -- ok --> H[ReadyToInstall → 'Starta om?' · SC-112]
   H -- zone busy --> I[Väntar tills jobben är klara… + Avbryt · SC-113]
   I --> J[Auto-restart when last zone idle]
-  B -- no network --> K[Kan inte nå GitHub … · SC-115]
+  B -- no network --> K[No badge; Kan inte nå GitHub … behind 'Senast sökt' · SC-115]
   B -- malformed manifest --> L[Ogiltigt innehåll · SC-116]
+  B -- needs newer macOS --> M[Kräver en nyare macOS · SC-117]
+  E -- connection cut --> N[Nedladdningen avbröts · SC-166]
 ```
 
 | ID     | Type   | Scenario                                                 | Expected outcome                                               | Status |
 |--------|--------|----------------------------------------------------------|---------------------------------------------------------------|--------|
-| SC-110 | happy  | An update is available                                   | Non-modal badge "Uppdatering tillgänglig" + notes             | ◐      |
-| SC-111 | loading| Update downloading                                       | "Hämtar uppdatering… N%"                                      | ◐      |
-| SC-112 | happy  | Update ready                                             | "Klar att installera — starta om?" → restart applies it       | ◐      |
-| SC-155 | happy  | Install succeeds on macOS (spec 050 FR-001)              | App restarts on the new version; no failure banner, Ollama stopped first | ☐ |
-| SC-156 | error  | Manifest moved between download and install (spec 050)   | Install refused → "misslyckades" + retry; nothing installed   | ☐      |
-| SC-113 | edge   | Update ready but a zone is still processing             | "Väntar tills jobben är klara…" + Avbryt; auto-restart later  | ◐      |
-| SC-114 | error  | Update signature invalid                                | "Säkerhetskontrollen misslyckades — installeras inte"         | ◐      |
-| SC-115 | error  | No network when checking                                 | "Kan inte nå GitHub — kontrollera nätverksanslutningen"       | ◐      |
-| SC-116 | error  | Malformed update manifest                                | "Uppdateringsservern svarade med ogiltigt innehåll"           | ◐      |
-| SC-117 | edge   | Unsupported macOS for the new version                    | "Den nya versionen kräver en nyare macOS — uppdatera först"    | ☐      |
+| SC-110 | happy  | An update is available                                   | Non-modal badge "Uppdatering tillgänglig" + notes             | ✓ |
+| SC-111 | loading| Update downloading                                       | "Hämtar uppdatering… N%"                                      | ✓ |
+| SC-112 | happy  | Update ready                                             | "Klar att installera — starta om?" → restart applies it       | ✓ |
+| SC-155 | happy  | Install succeeds on macOS (spec 050 FR-001)              | App restarts on the new version; no failure banner, Ollama stopped first | ✓ |
+| SC-156 | error  | Manifest moved between download and install (spec 050)   | Install refused → "misslyckades" + retry; nothing installed   | ✓ |
+| SC-166 | error  | Update download cut half-way (spec 049)                  | "Nedladdningen avbröts — försök igen" behind the footnote; a new search downloads it | ✓ |
+| SC-113 | edge   | Update ready but a zone is still processing             | "Väntar tills jobben är klara…" + Avbryt; auto-restart later  | ✓ |
+| SC-114 | error  | Update signature invalid                                | "Säkerhetskontrollen misslyckades — installeras inte"         | ✓ |
+| SC-115 | error  | No network when checking                                 | "Kan inte nå GitHub — kontrollera nätverksanslutningen" behind "Senast sökt" | ✓ |
+| SC-116 | error  | Malformed update manifest                                | "Uppdateringsservern svarade med ogiltigt innehåll"           | ✓ |
+| SC-117 | edge   | Unsupported macOS for the new version                    | No badge; "Den nya versionen kräver en nyare macOS" behind the footnote | ✓ |
 
 ### Feature: Resilient Ollama & honest readiness   (spec: 026-resilient-ollama-and-drop-ux, 011-error-recovery)
 
@@ -356,18 +359,18 @@ flowchart TD
   D -- ok --> F[Header Klar; per-zone readiness reflects TRUE readiness · SC-122R]
   F --> G{Sidecar crashes}
   G -- 1st crash --> H[Silent auto-restart ≤10s; brief 'Startar AI…' · SC-123R]
-  G -- 2nd crash same session --> I[AI-motorn svarar inte. Starta om JuraDrop · SC-124R]
+  G -- 2nd crash same session --> I[Något gick fel med AI-motorn. Starta om JuraDrop · SC-124R]
   H --> J[In-flight job → ModelError → zone error, retryable]
 ```
 
 | ID      | Type        | Scenario                                                  | Expected outcome                                              | Status |
 |---------|-------------|-----------------------------------------------------------|--------------------------------------------------------------|--------|
-| SC-120R | happy       | User already runs their own Ollama                       | Detect + reuse it, mark sidecar Ready                        | ◐      |
-| SC-121R | error       | Sidecar fails to start                                    | Honest Swedish error — never silently fake "ready"          | ◐      |
-| SC-122R | edge        | Per-zone readiness vs global header                       | They always agree; no zone enabled behind a false "Klar"    | ◐      |
-| SC-123R | edge        | Sidecar crashes once                                      | Auto-restart within ~10s, brief "Startar AI…" flicker       | ◐      |
-| SC-124R | error       | Sidecar crashes a second time in one session             | Terminal "AI-motorn svarar inte. Starta om JuraDrop."        | ◐      |
-| SC-125R | error       | In-flight job interrupted by a crash                      | Zone shows ModelError copy; user can retry immediately      | ◐      |
+| SC-120R | happy       | User already runs their own Ollama                       | Detect + reuse it, mark sidecar Ready                        | ✓ |
+| SC-121R | error       | Sidecar fails to start                                    | Honest Swedish error — never silently fake "ready"          | ✓ |
+| SC-122R | edge        | Per-zone readiness vs global header                       | They always agree; no zone enabled behind a false "Klar"    | ✓ |
+| SC-123R | edge        | Sidecar crashes once                                      | Auto-restart within ~10s, brief "Startar AI…" flicker       | ✓ |
+| SC-124R | error       | Sidecar crashes a second time in one session             | Terminal "Något gick fel med AI-motorn. Starta om JuraDrop.", no dead retry button | ✓ |
+| SC-125R | error       | In-flight job interrupted by a crash                      | Zone shows ModelError copy; user can retry immediately      | ✓ |
 
 ### Feature: Frontend resilience & large-file guard   (specs: 023-frontend-error-boundary, 024-large-file-guard)
 
@@ -381,7 +384,7 @@ flowchart TD
 | ID     | Type   | Scenario                                                  | Expected outcome                                              | Status |
 |--------|--------|-----------------------------------------------------------|--------------------------------------------------------------|--------|
 | SC-130 | happy  | User wants to confirm nothing leaves the Mac             | Persistent UI affordance "ingenting lämnar din dator"        | ✓      |
-| SC-131 | happy  | First-run wizard privacy copy                             | Explains the model lives on the Mac and works offline        | ◐      |
+| SC-131 | happy  | First-run wizard privacy copy                             | Explains the model lives on the Mac and works offline        | ✓ |
 | SC-132 | adversarial | WKWebView attempts any non-localhost egress          | Strict CSP blocks all egress except 127.0.0.1:11434 + ipc    | ✓      |
 
 <!-- On-demand artifacts (journey map / wireflow with design-frame links / storyboard)
@@ -401,15 +404,15 @@ The only outbound traffic is the Ollama localhost call + the initial model pull 
 |--------|---------|-------------------------------------------------------|------------------------------------------------------------------------|--------|
 | SC-140 | offline | Drop + process any zone with no network (model pulled)| Extract + sidecar succeed fully offline — no network touched           | ✓      |
 | SC-141 | offline | Auto-updater tick while offline                       | Silent `Failed { NoNetwork }`, badge hidden, retries next tick (spec 007)| ◐    |
-| SC-142 | error   | Tier download requested while offline                 | Honest Swedish error ("ingen internetanslutning"), never a fake "Klar" | ◐      |
-| SC-143 | offline | App launched offline before any model was ever pulled | Honest "first launch needs internet" gate (spec 002 assumption)        | ☐      |
+| SC-142 | error   | Tier download requested while offline                 | "Nedladdningen avbröts — kolla din uppkoppling." + Försök igen | ✓ |
+| SC-143 | offline | App launched offline before any model was ever pulled | Welcome says the model comes from the net; Fortsätt → "avbröts" + Försök igen | ✓ |
 
 ### Empty states (extract/scrub zones produce nothing)
 
 | ID     | Type  | Scenario                                              | Expected outcome                                              | Status |
 |--------|-------|-------------------------------------------------------|--------------------------------------------------------------|--------|
-| SC-144 | empty | Anonymisera runs on a file with no detectable PII     | Sidecar written, honest "inga personuppgifter hittades" note | ◐      |
-| SC-145 | empty | A zone whose extraction yields no entities/sources    | Real empty result state, not a blank or a crash              | ☐      |
+| SC-144 | empty | Anonymisera runs on a file with no detectable PII     | Text returned unchanged with the usual "granska resultatet" line | ✓ |
+| SC-145 | empty | A zone whose extraction yields no entities/sources    | Real empty result state, not a blank or a crash              | ✓ |
 
 ### Concurrency — tier download single-flight + double-drop (confirmed 2026-06-20)
 
@@ -427,12 +430,13 @@ flowchart TD
 
 | ID     | Type        | Scenario                                              | Expected outcome                                                  | Status |
 |--------|-------------|-------------------------------------------------------|------------------------------------------------------------------|--------|
-| SC-146 | edge        | Second download of the SAME tier while one is in flight | Single-flight: coalesces to one pull, second shows same progress | ◐      |
-| SC-147 | adversarial | Two different tiers requested at once                 | Each pulls independently; no cross-tier corruption (idempotent)  | ◐      |
-| SC-148 | edge        | Re-drop the same file on an idle zone                 | Re-processes; sidecar atomically overwritten (idempotent)        | ◐      |
-| SC-149 | adversarial | Drop the same file again while the zone is Processing | Single-flight slot ignores the 2nd drop — no parallel job/corruption | ◐    |
+| SC-146 | edge        | Second download of the SAME tier while one is in flight | Row offers only Avbryt while downloading, so a second pull cannot start | ✓ |
+| SC-147 | adversarial | Two different tiers requested at once                 | Single-flight: the other tier's Ladda ned is disabled until the first is done | ✓ |
+| SC-148 | edge        | Re-drop the same file on an idle zone                 | Re-processes into a new time-stamped file; the first result is never overwritten | ✓ |
+| SC-149 | adversarial | Drop the same file again while the zone is Processing | "Vänta tills föregående dokument är klart", first job keeps running with Avbryt | ✓ |
 
 ## Scenario history
+- 2026-12-26 — spec 049: 72 open rows run in the real app → ✓; SC-008 and SC-047 were ✓ but wrong, now fixed. Added SC-166. Still ◐: SC-141 (4-hour tick not awaited), SC-165 (a flash too short to see). Rewritten expectations: SC-029, 041, 115, 117, 124R, 142–144, 146–149.
 - 2026-09-25 — spec 051 (startup-tips-whats-new): added the feature block with SC-157..165; ◐ (vitest + Playwright against the real bundle), ✓ pending a look in the real app.
 - 2026-09-25 — spec 050 (reliability-fixes): SC-044 re-worded (90 s stall, no 5-min total cap — Johan's decision); added SC-150..154 (first-run recovery) and SC-155..156 (updater install/restart). All ☐ — need a Mac at runtime.
 - 2026-06-20 — seeded from existing specs during fleet sync (derived, awaiting validation interview)

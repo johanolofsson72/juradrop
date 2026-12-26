@@ -41,9 +41,11 @@ export function deriveWizardPhase(args: {
   }
 
   // FR-012 — model missing or previously aborted → welcome re-shows.
-  if (model === 'not_present' || visible === 'modell_saknas_avbruten') {
-    return 'welcome';
-  }
+  // Spec 049: the model is unknown until the engine answers. Consent was given
+  // before, so show the (disabled) zones, never the welcome (spec 008 US2).
+  if (visible === 'startar') return 'hidden';
+
+  if (visible === 'modell_saknas_avbruten') return 'welcome';
 
   // FR-009 — terminal failure surfaces in the error phase. This
   // includes both download failures and disk-full conditions; the
@@ -59,6 +61,9 @@ export function deriveWizardPhase(args: {
   ) {
     return 'error';
   }
+
+  // After the error check: a full disk leaves the model not_present too.
+  if (model === 'not_present') return 'welcome';
 
   // FR-005 — model is downloading → progress phase.
   if (model === 'downloading' || visible === 'laddar_ner_modell') {

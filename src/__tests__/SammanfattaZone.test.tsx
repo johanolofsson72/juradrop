@@ -96,6 +96,25 @@ describe('SammanfattaZone', () => {
     expect(screen.getByRole('button', { name: 'Avbryt' })).toBeInTheDocument();
   });
 
+  it('SC-125R — a document lost in an engine crash says so while the engine restarts', () => {
+    setStatusVisible('startar');
+    setZone({ state: 'error', failure: 'model_error' });
+    render(<SammanfattaZone />);
+    expect(screen.getByText('AI-motorn svarade inte — försök igen')).toBeInTheDocument();
+  });
+
+  it('SC-008 — a refused second drop says why and keeps Avbryt', () => {
+    setZone({
+      state: 'processing',
+      failure: 'zone_busy',
+      job_id: '11111111-1111-1111-1111-111111111111',
+      progress_hint: null,
+    });
+    render(<SammanfattaZone />);
+    expect(screen.getByText('Vänta tills föregående dokument är klart')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Avbryt' })).toBeInTheDocument();
+  });
+
   it('shows the success progress hint when state === "success"', () => {
     setZone({
       state: 'success',

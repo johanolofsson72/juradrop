@@ -6,6 +6,22 @@ Formatet följer [Keep a Changelog](https://keepachangelog.com/sv/1.1.0/), och p
 
 ## [Unreleased]
 
+### Fixed
+- **JuraDrop fungerar nu på datorer där Ollama inte redan är installerat.** Den inbyggda AI-motorn kraschade vid start på grund av en felaktig inställning.
+- Förloppet för modellhämtningen gäller nu hela modellen. Tidigare gick mätaren till 100 % efter den första filen och började sedan om från noll.
+- "Väntar på nätverk…" visas nu när nätet försvinner under hämtningen.
+- Är disken full säger appen det, både före och under hämtningen.
+- Den gamla dialogrutan som låg ovanpå välkomstskärmen är borta. Välkomstskärmen berättar i stället att modellen hämtas från ollama.com.
+- Den som redan har kommit igång ser inte längre välkomstskärmen en kort stund vid start.
+- Släpper du ett dokument på en zon som arbetar får du veta att du behöver vänta, och Avbryt finns kvar.
+- Zonerna tar inte emot dokument förrän AI-motorn är redo.
+- Kraschar AI-motorn mitt i ett dokument visas ett fel i zonen. Kraschar den igen säger appen att du behöver starta om.
+- Utan nät säger uppdateringen att den inte når GitHub, inte att servern svarade fel. Bryts hämtningen av en uppdatering får du veta det.
+- Appen erbjuder inte längre uppdateringar som kräver en nyare version av macOS än den du har.
+
+### Security
+- Ollamas molnmodeller är avstängda i den inbyggda AI-motorn.
+
 ## [0.6.0] - 2026-12-25
 
 ### Viktigt före uppdateringen

@@ -1,12 +1,14 @@
 // Ollama HTTP API client (loopback) + registry pull.
 // Per spec 002 contracts/ollama-api-usage.md + research.md R-005.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use super::log_safe::Redacted;
+use crate::settings::tier_map::download_bytes;
 
 const BASE_URL: &str = "http://127.0.0.1:11434";
 
@@ -52,6 +54,12 @@ pub enum PullEvent {
     },
     Completed,
     Failed(String),
+}
+
+/// Does Ollama's error text say that the disk is full?
+pub(crate) fn is_disk_full(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("no space") || m.contains("disk full") || m.contains("enospc")
 }
 
 impl From<reqwest::Error> for ClientError {
@@ -232,6 +240,7 @@ impl OllamaClient {
         }
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::with_capacity(8 * 1024);
+        let mut tally = PullTally::new(download_bytes(model));
         loop {
             // Idle guard (FR-001/FR-002): each chunk read waits at most `idle`.
             // A silent half-open connection trips this instead of hanging
@@ -256,7 +265,8 @@ impl OllamaClient {
                 if line_str.is_empty() {
                     continue;
                 }
-                let parsed: PullLine = serde_json::from_str(line_str)?;
+                let mut parsed: PullLine = serde_json::from_str(line_str)?;
+                let digest = parsed.digest.take();
                 match parsed.into_event() {
                     Some(PullEvent::Completed) => {
                         on_event(PullEvent::Completed);
@@ -264,9 +274,18 @@ impl OllamaClient {
                     }
                     Some(PullEvent::Failed(msg)) => {
                         on_event(PullEvent::Failed(msg.clone()));
+                        if is_disk_full(&msg) {
+                            return Err(ClientError::DiskFull);
+                        }
                         return Err(ClientError::Http(format!("pull failed: {msg}")));
                     }
-                    Some(event) => on_event(event),
+                    Some(PullEvent::Progress {
+                        completed, total, ..
+                    }) => {
+                        if let Some(event) = tally.record(digest, completed, total) {
+                            on_event(event);
+                        }
+                    }
                     None => {} // Unrecognized / no-numeric-progress status — skip.
                 }
             }
@@ -335,9 +354,51 @@ struct PullLine {
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
+    digest: Option<String>,
+    #[serde(default)]
     total: Option<u64>,
     #[serde(default)]
     completed: Option<u64>,
+}
+
+/// Turns Ollama's per-file byte counts into progress for the whole model.
+///
+/// A model is several files (Gemma 4: ~1 GB, then ~5 GB) and each one counts
+/// from zero, so passing the lines on made the bar reach 100 % and start over.
+/// Offline, Ollama also repeats the last count many times a second; only new
+/// bytes count as progress, or the UI never learns that the download stands still.
+struct PullTally {
+    expected: u64,
+    files: HashMap<String, (u64, u64)>,
+    reported: Option<u64>,
+}
+
+impl PullTally {
+    fn new(expected: u64) -> Self {
+        Self {
+            expected,
+            files: HashMap::new(),
+            reported: None,
+        }
+    }
+
+    fn record(&mut self, digest: Option<String>, completed: u64, total: u64) -> Option<PullEvent> {
+        // Without a digest the line cannot belong to one of several files.
+        let expected = if digest.is_some() { self.expected } else { 0 };
+        self.files
+            .insert(digest.unwrap_or_default(), (completed, total));
+        let done: u64 = self.files.values().map(|f| f.0).sum();
+        let total = expected.max(self.files.values().map(|f| f.1).sum());
+        if self.reported.is_some_and(|reported| done <= reported) {
+            return None;
+        }
+        self.reported = Some(done);
+        Some(PullEvent::Progress {
+            percent: ((u128::from(done) * 100) / u128::from(total)).min(100) as u8,
+            completed: done,
+            total,
+        })
+    }
 }
 
 impl PullLine {
@@ -379,6 +440,45 @@ mod tests {
     // `new()` (which reads JURADROP_OLLAMA_URL in debug) must serialize
     // against the seam test. Shared lock; poisoning is irrelevant here.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn percent(event: Option<PullEvent>) -> Option<u8> {
+        match event {
+            Some(PullEvent::Progress { percent, .. }) => Some(percent),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn progress_covers_the_whole_model_not_one_file() {
+        let mut tally = PullTally::new(6_000);
+        let file = |name: &str| Some(name.to_string());
+        assert_eq!(percent(tally.record(file("a"), 500, 1_000)), Some(8));
+        assert_eq!(percent(tally.record(file("a"), 1_000, 1_000)), Some(16));
+        // The second, larger file starts from zero; the bar must not.
+        assert_eq!(percent(tally.record(file("b"), 0, 5_000)), None);
+        assert_eq!(percent(tally.record(file("b"), 2_000, 5_000)), Some(50));
+        assert_eq!(percent(tally.record(file("b"), 5_000, 5_000)), Some(100));
+    }
+
+    #[test]
+    fn repeated_or_lower_byte_counts_are_not_progress() {
+        let mut tally = PullTally::new(1_000);
+        let file = || Some("a".to_string());
+        assert_eq!(percent(tally.record(file(), 100, 1_000)), Some(10));
+        assert!(tally.record(file(), 100, 1_000).is_none());
+        assert!(tally.record(file(), 90, 1_000).is_none());
+        assert_eq!(percent(tally.record(file(), 101, 1_000)), Some(10));
+    }
+
+    #[test]
+    fn a_model_larger_than_expected_never_passes_100() {
+        let mut tally = PullTally::new(1_000);
+        assert_eq!(
+            percent(tally.record(Some("a".into()), 1_500, 2_000)),
+            Some(75)
+        );
+        assert_eq!(percent(tally.record(None, 1, 0)), Some(75));
+    }
 
     // Spec 038 FR-005 — every generate body carries the explicit context
     // window so the model runtime can never silently clip the input at its

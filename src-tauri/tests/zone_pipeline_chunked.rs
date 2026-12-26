@@ -282,6 +282,17 @@ async fn mid_chunk_http_failure_aborts_with_no_sidecar() {
         .iter()
         .any(|s| s.failure == Some(ZoneFailure::ModelError));
     assert!(saw_model_error, "ModelError snapshot must be emitted");
+
+    // Spec 049 — an engine restart refreshes every zone while the error is
+    // still showing. It must not replace the message with a bare "error".
+    setup.zone_obj.refresh_disabled(setup.app.handle(), false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let last = setup.snapshots.lock().expect("lock").last().cloned();
+    assert_eq!(
+        last.and_then(|s| s.failure),
+        Some(ZoneFailure::ModelError),
+        "a status refresh wiped the error message"
+    );
 }
 
 #[tokio::test]
@@ -391,13 +402,14 @@ async fn second_drop_during_multi_chunk_run_bounces_busy_without_disturbing_run(
         "in-flight run must complete despite bounce"
     );
 
-    let saw_busy = setup
-        .snapshots
-        .lock()
-        .expect("lock")
+    let snapshots = setup.snapshots.lock().expect("lock");
+    let busy = snapshots
         .iter()
-        .any(|s| s.failure == Some(ZoneFailure::ZoneBusy));
-    assert!(saw_busy, "second drop must surface the ZoneBusy toast");
+        .find(|s| s.failure == Some(ZoneFailure::ZoneBusy))
+        .expect("second drop must surface the ZoneBusy toast");
+    // Spec 049: without the id the zone loses its Avbryt button.
+    assert!(busy.job_id.is_some());
+    assert_eq!(busy.job_id, snapshots[0].job_id);
 }
 
 // ===== T017(6) — ceiling boundary =========================================

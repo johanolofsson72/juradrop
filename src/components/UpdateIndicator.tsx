@@ -59,15 +59,15 @@ export function UpdateIndicator() {
       <button
         type="button"
         onClick={() => setExpanded((x) => !x)}
-        aria-live="polite"
-        role="status"
         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full
                    bg-card/80 backdrop-blur-xs border border-border/60
                    text-xs text-muted-foreground hover:bg-muted/60 transition-colors
                    focus-visible:outline-hidden focus-visible:ring-2
                    focus-visible:ring-ring focus-visible:ring-offset-1"
       >
-        {renderBadgeContent(status)}
+        <span role="status" className="inline-flex items-center gap-1.5">
+          {renderBadgeContent(status)}
+        </span>
       </button>
 
       {expanded && <ExpandedPanel status={status} onDismiss={handleDismiss} />}

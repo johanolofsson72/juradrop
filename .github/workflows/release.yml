@@ -160,6 +160,9 @@ jobs:
         run: |
           gh release download "$TAG" -p latest.json
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/JuraDrop_${TAG#v}_universal.app.tar.gz"
-          jq --arg url "$url" '.platforms |= map_values(.url = $url)' latest.json > fixed.json
+          # The app refuses an update that needs a newer macOS (spec 049).
+          min=$(jq -r '.bundle.macOS.minimumSystemVersion' src-tauri/tauri.conf.json)
+          jq --arg url "$url" --arg min "$min" \
+            '.platforms |= map_values(.url = $url) | .minimum_system_version = $min' latest.json > fixed.json
           mv fixed.json latest.json
           gh release upload "$TAG" latest.json --clobber

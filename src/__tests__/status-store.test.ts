@@ -58,6 +58,23 @@ describe('useStatusStore', () => {
     expect(bridge.giveConsent).toHaveBeenCalledTimes(1);
   });
 
+  it('SC-163 — marks a fresh install before the engine can answer', async () => {
+    useStatusStore.setState({ consentGivenThisSession: false });
+    let during: boolean | undefined;
+    vi.mocked(bridge.giveConsent).mockImplementationOnce(async () => {
+      during = useStatusStore.getState().consentGivenThisSession;
+    });
+    await useStatusStore.getState().giveConsent();
+    expect(during).toBe(true);
+  });
+
+  it('a failed consent call does not count as a fresh install', async () => {
+    useStatusStore.setState({ consentGivenThisSession: false });
+    vi.mocked(bridge.giveConsent).mockRejectedValueOnce(new Error('x'));
+    await useStatusStore.getState().giveConsent().catch(() => undefined);
+    expect(useStatusStore.getState().consentGivenThisSession).toBe(false);
+  });
+
   it('cancelConsent forwards to the tauri bridge', async () => {
     await useStatusStore.getState().cancelConsent();
     expect(bridge.cancelConsent).toHaveBeenCalledTimes(1);

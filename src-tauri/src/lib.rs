@@ -27,7 +27,7 @@ use sidecar::commands::{
     get_status, give_consent, run_roundtrip_dev, AppState,
 };
 use sidecar::consent;
-use sidecar::status::{SidecarStatus, UserVisibleStatus};
+use sidecar::status::UserVisibleStatus;
 use updater::commands::{
     cancel_deferred_restart, check_for_updates_now, confirm_restart_install,
     dismiss_update_indicator, install_update_now,
@@ -75,6 +75,12 @@ pub fn run() {
         ])
         .setup(|app| {
             let state = AppState::new();
+            // Spec 049: a small local file, read before the WebView asks for the
+            // status, so a returning user never sees the welcome screen flash.
+            match tauri::async_runtime::block_on(consent::load(app.handle())) {
+                Ok(record) => *state.consent.write() = record,
+                Err(e) => eprintln!("[juradrop] consent load failed: {e}"),
+            }
             app.manage(state.clone());
 
             // Spec 010 / T002 — load persisted settings + manage state.
@@ -123,27 +129,35 @@ pub fn run() {
                                         *state.error_override.write() =
                                             Some(UserVisibleStatus::from(&e));
                                         let _ = app.emit("juradrop://status", state.snapshot());
-                                    } else if let Err(e) =
-                                        state.sidecar.wait_ready(Duration::from_secs(10)).await
-                                    {
-                                        eprintln!("[juradrop] retry wait_ready failed: {e}");
-                                        *state.error_override.write() =
-                                            Some(UserVisibleStatus::from(&e));
-                                        let _ = app.emit("juradrop://status", state.snapshot());
                                     } else {
-                                        // GAP-4: re-run the full post-ready
-                                        // bootstrap (list_tags → model check →
-                                        // pull if needed). Without this, a
-                                        // crash mid-pull plus a successful
-                                        // retry would leave the app stuck in
-                                        // LaddarNerModell with no pull
-                                        // actually running.
-                                        after_sidecar_ready(app.clone(), state.inner().clone())
-                                            .await;
+                                        // Spec 049: say "Startar AI…" while
+                                        // the engine comes back.
+                                        let _ = app.emit("juradrop://status", state.snapshot());
+                                        if let Err(e) =
+                                            state.sidecar.wait_ready(Duration::from_secs(10)).await
+                                        {
+                                            eprintln!("[juradrop] retry wait_ready failed: {e}");
+                                            *state.error_override.write() =
+                                                Some(UserVisibleStatus::from(&e));
+                                            let _ = app.emit("juradrop://status", state.snapshot());
+                                        } else {
+                                            // GAP-4: re-run the full post-ready
+                                            // bootstrap (list_tags → model check →
+                                            // pull if needed). Without this, a
+                                            // crash mid-pull plus a successful
+                                            // retry would leave the app stuck in
+                                            // LaddarNerModell with no pull
+                                            // actually running.
+                                            after_sidecar_ready(app.clone(), state.inner().clone())
+                                                .await;
+                                        }
                                     }
                                 }
                             } else {
                                 eprintln!("[juradrop] retry budget exhausted; holding Crashed");
+                                // Spec 049: without this the window kept
+                                // claiming to be ready with a dead engine.
+                                let _ = app.emit("juradrop://status", state.snapshot());
                             }
                         }
                     });
@@ -160,7 +174,7 @@ pub fn run() {
             app.handle().listen("juradrop://status", move |_event| {
                 let app = status_listener_handle.clone();
                 if let Some(state) = app.try_state::<AppState>() {
-                    let ready = matches!(state.sidecar.status(), SidecarStatus::Ready);
+                    let ready = state.is_ready();
                     // Spec 004 — fan out to all six zones so the disabled
                     // gate flips in lock-step (FR-012 + DisabledGateAppliesToAllZones).
                     for zone in state.zones.values() {
@@ -246,19 +260,6 @@ pub fn run() {
             });
 
             tauri::async_runtime::spawn(async move {
-                // Load consent first so the modal-vs-no-modal decision is
-                // ready by the time the sidecar reaches ready state.
-                match consent::load(&app_handle).await {
-                    Ok(record) => {
-                        if let Some(state) = app_handle.try_state::<AppState>() {
-                            *state.consent.write() = record;
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("[juradrop] consent load failed: {e}");
-                    }
-                }
-
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     // Spec 026 — probe the loopback port FIRST. If the user
                     // already has an Ollama serving, REUSE it (mark Ready,

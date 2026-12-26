@@ -137,6 +137,11 @@ function ErrorPanel({ visibleStatus }: ErrorPanelProps) {
   // Spec 050 FR-009 — store actions catch + surface failures.
   const giveConsent = useStatusStore((s) => s.giveConsent);
   const cancelConsent = useStatusStore((s) => s.cancelConsent);
+  const downloadFailed =
+    visibleStatus === 'fel_disk_full' || visibleStatus === 'fel_modellnedladdning_avbroten';
+  // Spec 049 — with a dead engine there is nothing to retry; the message says
+  // to restart JuraDrop, so no buttons that do nothing.
+  const canRetry = useStatusStore((s) => s.status.sidecar === 'ready') || downloadFailed;
   // Re-render the canonical Swedish copy from status-store. FR-009 +
   // existing spec 002 vocabulary owns the actual error strings.
   const message = statusMessage({
@@ -156,40 +161,44 @@ function ErrorPanel({ visibleStatus }: ErrorPanelProps) {
         {message}
       </h2>
 
-      <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-        Kontrollera nätverket eller diskutrymmet och försök igen.
-      </p>
+      {downloadFailed && (
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          Kontrollera nätverket eller diskutrymmet och försök igen.
+        </p>
+      )}
 
-      <div className="mt-8 flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={() => void giveConsent()}
-          className="inline-flex h-10 items-center justify-center rounded-md
-                     bg-primary px-4 text-sm font-medium text-primary-foreground
-                     hover:bg-primary/90 transition-colors
-                     focus-visible:outline-hidden focus-visible:ring-2
-                     focus-visible:ring-ring focus-visible:ring-offset-1"
-        >
-          {WIZARD_STRINGS.progress_error_retry}
-        </button>
-        {/* DRIFT-1 / TLA+ finding — `error → welcome` transition needs
-            a UI affordance so the user isn't stuck retrying. Calling
-            cancelConsent flips consent.choice = avbryt, which the
-            wizard truth table maps to welcome on the next render.
-            Spec 050 FR-003 — the Rust guard now honours this from the
-            error phase (it used to no-op unless consent was not_asked). */}
-        <button
-          type="button"
-          onClick={() => void cancelConsent()}
-          className="inline-flex h-10 items-center justify-center rounded-md
-                     border border-border bg-transparent px-4 text-sm font-medium
-                     text-foreground hover:bg-muted/60 transition-colors
-                     focus-visible:outline-hidden focus-visible:ring-2
-                     focus-visible:ring-ring focus-visible:ring-offset-1"
-        >
-          {WIZARD_STRINGS.welcome_cta_secondary}
-        </button>
-      </div>
+      {canRetry && (
+        <div className="mt-8 flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => void giveConsent()}
+            className="inline-flex h-10 items-center justify-center rounded-md
+                       bg-primary px-4 text-sm font-medium text-primary-foreground
+                       hover:bg-primary/90 transition-colors
+                       focus-visible:outline-hidden focus-visible:ring-2
+                       focus-visible:ring-ring focus-visible:ring-offset-1"
+          >
+            {WIZARD_STRINGS.progress_error_retry}
+          </button>
+          {/* DRIFT-1 / TLA+ finding — `error → welcome` transition needs
+              a UI affordance so the user isn't stuck retrying. Calling
+              cancelConsent flips consent.choice = avbryt, which the
+              wizard truth table maps to welcome on the next render.
+              Spec 050 FR-003 — the Rust guard now honours this from the
+              error phase (it used to no-op unless consent was not_asked). */}
+          <button
+            type="button"
+            onClick={() => void cancelConsent()}
+            className="inline-flex h-10 items-center justify-center rounded-md
+                       border border-border bg-transparent px-4 text-sm font-medium
+                       text-foreground hover:bg-muted/60 transition-colors
+                       focus-visible:outline-hidden focus-visible:ring-2
+                       focus-visible:ring-ring focus-visible:ring-offset-1"
+          >
+            {WIZARD_STRINGS.welcome_cta_secondary}
+          </button>
+        </div>
+      )}
       <ActionErrorNotice className="mt-4" />
     </>
   );

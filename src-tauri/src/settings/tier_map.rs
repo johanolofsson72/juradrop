@@ -32,6 +32,15 @@ impl ModelTier {
         }
     }
 
+    /// Exact size of all files in the pinned model (Ollama manifest).
+    const fn download_bytes(self) -> u64 {
+        match self {
+            ModelTier::Snabb => 4_336_359_085,
+            ModelTier::Smart => 6_146_502_701,
+            ModelTier::Stor => 7_151_004_663,
+        }
+    }
+
     pub const fn size_badge(self) -> &'static str {
         match self {
             ModelTier::Snabb => "~4.3 GB",
@@ -43,6 +52,14 @@ impl ModelTier {
     pub const ALL: [ModelTier; 3] = [ModelTier::Snabb, ModelTier::Smart, ModelTier::Stor];
 }
 
+/// Total download size of a pinned model; 0 for any other model.
+pub fn download_bytes(model: &str) -> u64 {
+    ModelTier::ALL
+        .into_iter()
+        .find(|tier| tier.model_id() == model)
+        .map_or(0, ModelTier::download_bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +69,16 @@ mod tests {
         assert_eq!(ModelTier::Snabb.model_id(), "gemma4:e2b-it-qat");
         assert_eq!(ModelTier::Smart.model_id(), "gemma4:e4b-it-qat");
         assert_eq!(ModelTier::Stor.model_id(), "gemma4:12b-it-qat");
+    }
+
+    #[test]
+    fn size_badges_agree_with_the_exact_sizes() {
+        for tier in ModelTier::ALL {
+            let badge: f64 = tier.size_badge()[1..4].parse().unwrap();
+            let exact = download_bytes(tier.model_id()) as f64 / 1e9;
+            assert!((badge - exact).abs() < 0.06, "{tier:?}: {badge} vs {exact}");
+        }
+        assert_eq!(download_bytes("llama3.2:1b"), 0);
     }
 
     #[test]

@@ -59,7 +59,10 @@ impl UpdateFailure {
 impl UpdateFailure {
     pub fn from_plugin_error(e: &dyn std::fmt::Display) -> Self {
         let s = format!("{e}").to_lowercase();
-        if s.contains("connect")
+        // "error sending request for url (…)" is all reqwest prints when the
+        // Mac is offline; the cause is only in the error's source (spec 049).
+        if s.contains("sending request")
+            || s.contains("connect")
             || s.contains("timed out")
             || s.contains("timeout")
             || s.contains("dns")
@@ -80,6 +83,15 @@ impl UpdateFailure {
             // Conservative fallback — unknown plugin errors look like
             // bad manifest content from the user's POV.
             Self::ManifestMalformed
+        }
+    }
+
+    /// The manifest was already read when a download fails, so an error
+    /// without a clearer cause is an interrupted download.
+    pub fn from_download_error(e: &dyn std::fmt::Display) -> Self {
+        match Self::from_plugin_error(e) {
+            Self::ManifestMalformed => Self::DownloadInterrupted,
+            other => other,
         }
     }
 }
@@ -172,6 +184,7 @@ mod tests {
             }
         }
         let phrases = [
+            "error sending request for url (https://github.com/latest.json)",
             "error sending request: failed to connect to api.github.com:443",
             "operation timed out",
             "request timeout",
@@ -186,6 +199,24 @@ mod tests {
                 "phrase {phrase:?} should map to NoNetwork"
             );
         }
+    }
+
+    #[test]
+    fn download_errors_never_blame_the_manifest() {
+        let of = |s: &str| UpdateFailure::from_download_error(&s);
+        assert_eq!(
+            of("error decoding response body"),
+            UpdateFailure::DownloadInterrupted
+        );
+        assert_eq!(
+            of("`Download request failed with status: 404 Not Found`"),
+            UpdateFailure::DownloadInterrupted
+        );
+        assert_eq!(
+            of("The signature verification failed"),
+            UpdateFailure::SignatureInvalid
+        );
+        assert_eq!(of("error sending request"), UpdateFailure::NoNetwork);
     }
 
     #[test]

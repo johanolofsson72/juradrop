@@ -108,8 +108,10 @@ impl AppStatus {
             (SidecarStatus::Ready, ModelStatus::NotPresent, ConsentChoice::Avbryt) => {
                 UserVisibleStatus::ModellSaknasAvbruten
             }
+            // The model list has not been read yet (spec 049): a missing model
+            // turns into Downloading, or an error, right after it is read.
             (SidecarStatus::Ready, ModelStatus::NotPresent, ConsentChoice::Fortsatt) => {
-                UserVisibleStatus::LaddarNerModell
+                UserVisibleStatus::Startar
             }
             (SidecarStatus::Ready, ModelStatus::DownloadFailed, _) => {
                 UserVisibleStatus::FelModellnedladdningAvbroten
@@ -162,6 +164,17 @@ mod tests {
             ConsentChoice::Avbryt,
         );
         assert_eq!(s.visible, UserVisibleStatus::ModellSaknasAvbruten);
+    }
+
+    #[test]
+    fn derive_startar_while_a_returning_users_model_is_unknown() {
+        let s = AppStatus::derive(
+            SidecarStatus::Ready,
+            ModelStatus::NotPresent,
+            None,
+            ConsentChoice::Fortsatt,
+        );
+        assert_eq!(s.visible, UserVisibleStatus::Startar);
     }
 
     #[test]

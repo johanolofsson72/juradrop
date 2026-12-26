@@ -33,9 +33,29 @@ describe('deriveWizardPhase — R-001 truth table', () => {
       deriveWizardPhase({
         consent: 'fortsatt',
         model: 'not_present',
-        visible: 'startar',
+        visible: 'begar_samtycke',
       }),
     ).toBe('welcome');
+  });
+
+  it('SC-047 — a returning user never sees the welcome while the engine starts', () => {
+    expect(
+      deriveWizardPhase({
+        consent: 'fortsatt',
+        model: 'not_present',
+        visible: 'startar',
+      }),
+    ).toBe('hidden');
+  });
+
+  it('SC-045 — a full disk before the download started → error, not welcome', () => {
+    expect(
+      deriveWizardPhase({
+        consent: 'fortsatt',
+        model: 'not_present',
+        visible: 'fel_disk_full',
+      }),
+    ).toBe('error');
   });
 
   it('consent=fortsatt + previous Cancel left model_missing_aborted → welcome', () => {

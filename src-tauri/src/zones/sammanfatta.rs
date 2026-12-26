@@ -131,8 +131,8 @@ impl DropZone {
         // FR-015 — single-flight. Reject the drop without disturbing the
         // in-flight job's UI state.
         {
-            let st = self.state.read();
-            if matches!(st.visible, ZoneState::Processing) {
+            let busy = matches!(self.state.read().visible, ZoneState::Processing);
+            if busy {
                 let _ = app.emit(&self.event_channel(), self.snapshot_for_busy_toast());
                 return;
             }
@@ -557,7 +557,9 @@ impl DropZone {
     /// so the zone tracks the disabled gate reactively.
     pub fn refresh_disabled<R: Runtime>(&self, app: &AppHandle<R>, sidecar_ready: bool) {
         let st = self.state.read();
-        if matches!(st.visible, ZoneState::Idle | ZoneState::Error) {
+        // Not in Error (spec 049): re-sending it without its reason wiped the
+        // message, so a document lost in an engine crash vanished silently.
+        if matches!(st.visible, ZoneState::Idle) {
             let snap = ZoneSnapshot {
                 state: st.visible,
                 disabled: !sidecar_ready,
@@ -734,7 +736,13 @@ impl DropZone {
             state: ZoneState::Processing,
             disabled: false,
             failure: Some(ZoneFailure::ZoneBusy),
-            job_id: None,
+            // Spec 049: the zone's Avbryt needs the running job's id.
+            job_id: self
+                .state
+                .read()
+                .current_job
+                .as_ref()
+                .map(|job| job.id.to_string()),
             progress_hint: None,
         }
     }

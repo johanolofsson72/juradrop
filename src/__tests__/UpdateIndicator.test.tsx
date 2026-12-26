@@ -101,6 +101,12 @@ describe('UpdateIndicator — Available state', () => {
     expect(screen.getByText('Uppdatering tillgänglig')).toBeInTheDocument();
   });
 
+  it('the badge is a button to assistive technology, not only a status text', () => {
+    render(<UpdateIndicator />);
+    expect(screen.getByRole('button', { name: 'Uppdatering tillgänglig' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Uppdatering tillgänglig');
+  });
+
   it('expands when clicked and shows the version + notes + Installera button', () => {
     render(<UpdateIndicator />);
     fireEvent.click(screen.getByText('Uppdatering tillgänglig'));

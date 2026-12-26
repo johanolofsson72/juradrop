@@ -50,7 +50,7 @@ test.describe('US6 — live event channels', () => {
     });
 
     await expect(
-      page.getByRole('dialog').filter({ hasText: 'Ladda ner AI-modell' }),
+      page.getByRole('dialog').filter({ hasText: 'från ollama.com' }),
     ).toBeVisible();
   });
 

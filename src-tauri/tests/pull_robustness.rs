@@ -290,3 +290,26 @@ async fn pull_rejects_an_unterminated_oversized_line() {
     }
     assert!(events.lock().unwrap().is_empty());
 }
+
+/// Spec 049 / SC-045 — the disk filling up mid-download must reach the user
+/// as "disk full", not as a generic interrupted download.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disk_filling_up_mid_stream_is_reported_as_disk_full() {
+    let body = concat!(
+        r#"{"status":"downloading","total":1000,"completed":500}"#,
+        "\n",
+        r#"{"error":"write /models/blobs/sha256-ab-partial: no space left on device"}"#,
+        "\n",
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/pull"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/x-ndjson"))
+        .mount(&server)
+        .await;
+    let (_, on_event) = event_collector();
+    let result = OllamaClient::with_base_url(server.uri())
+        .pull("gemma4:e4b-it-qat", on_event)
+        .await;
+    assert!(matches!(result, Err(ClientError::DiskFull)), "{result:?}");
+}

@@ -95,6 +95,9 @@ async fn run_plugin_check<R: Runtime>(
         Err(e) => return Err(UpdateFailure::from_plugin_error(&e)),
     };
     match updater.check().await {
+        Ok(Some(update)) if requires_newer_macos(&update.raw_json, &macos_version()) => {
+            Err(UpdateFailure::UnsupportedPlatform)
+        }
         Ok(Some(update)) => Ok(Some(RemoteUpdate {
             version: update.version.clone(),
             notes: update.body.clone().unwrap_or_default(),
@@ -103,6 +106,43 @@ async fn run_plugin_check<R: Runtime>(
         Ok(None) => Ok(None),
         Err(e) => Err(UpdateFailure::from_plugin_error(&e)),
     }
+}
+
+/// Spec 007 edge case: the release workflow writes the new version's
+/// `minimumSystemVersion` into the manifest. Offering an update this Mac
+/// cannot open would leave the user without a working app.
+fn requires_newer_macos(manifest: &serde_json::Value, running: &str) -> bool {
+    fn parts(version: &str) -> Option<Vec<u32>> {
+        version.trim().split('.').map(|p| p.parse().ok()).collect()
+    }
+    let minimum = manifest
+        .get("minimum_system_version")
+        .and_then(|v| v.as_str())
+        .and_then(parts);
+    match (minimum, parts(running)) {
+        (Some(minimum), Some(running)) => running < minimum,
+        _ => false,
+    }
+}
+
+/// "14.6.1" from the kernel, or an empty string if it cannot be read.
+fn macos_version() -> String {
+    let mut buffer = [0u8; 32];
+    let mut length = buffer.len();
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return String::new();
+    }
+    let text = buffer.split(|b| *b == 0).next().unwrap_or_default();
+    String::from_utf8_lossy(text).into_owned()
 }
 
 /// Lifecycle-side effect of a check outcome. Exposed `pub(crate)` so
@@ -228,7 +268,7 @@ async fn run_plugin_download<R: Runtime, F: Fn(u8) + Send + Sync + 'static>(
 
     match result {
         Ok(bytes) => Ok(bytes),
-        Err(e) => Err(UpdateFailure::from_plugin_error(&e)),
+        Err(e) => Err(UpdateFailure::from_download_error(&e)),
     }
 }
 
@@ -387,6 +427,23 @@ pub fn dismiss_update_indicator<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_floor_is_compared_by_number() {
+        let floor = |v: &str| serde_json::json!({ "minimum_system_version": v });
+        assert!(requires_newer_macos(&floor("14.0"), "13.7.2"));
+        assert!(requires_newer_macos(&floor("14.0"), "9.9"));
+        assert!(!requires_newer_macos(&floor("14.0"), "14.0"));
+        assert!(!requires_newer_macos(&floor("14.0"), "27.3"));
+        // Older manifests have no floor, and garbage must not block updates.
+        assert!(!requires_newer_macos(&serde_json::json!({}), "12.0"));
+        assert!(!requires_newer_macos(&floor("fjorton"), "12.0"));
+    }
+
+    #[test]
+    fn running_macos_version_is_readable() {
+        assert!(macos_version().split('.').all(|p| p.parse::<u32>().is_ok()));
+    }
 
     #[test]
     fn install_requires_the_downloaded_version() {

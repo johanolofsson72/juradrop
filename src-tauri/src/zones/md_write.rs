@@ -5,7 +5,7 @@
 //   # <basename> — <zone_title>
 //   > <YYYY-MM-DD>
 //   (blank line)
-//   [optional] > *Texten kortades av — modellen såg bara början av dokumentet.*
+//   [optional] > *Texten kortades av. Bara början av dokumentet bearbetades.*
 //   (blank line if truncation blockquote present)
 //   <model body>
 //   (blank line if disclaimer follows)
@@ -19,7 +19,7 @@ use chrono::Local;
 
 use super::zone_id::ZoneId;
 
-const TRUNCATION_NOTICE: &str = "> *Texten kortades av — modellen såg bara början av dokumentet.*";
+const TRUNCATION_NOTICE: &str = "> *Texten kortades av. Bara början av dokumentet bearbetades.*";
 
 /// Build the MD sidecar body. Frontmatter (if any) is prepended verbatim.
 pub fn build_sidecar(

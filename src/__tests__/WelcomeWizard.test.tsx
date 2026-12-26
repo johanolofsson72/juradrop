@@ -4,7 +4,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WelcomeWizard } from '../components/WelcomeWizard';
-import { useStatusStore } from '@/lib/status-store';
+import { statusMessage, useStatusStore } from '@/lib/status-store';
 import { WIZARD_STRINGS } from '@/lib/wizard-strings';
 import type { SidecarStatus } from '@/lib/tauri-bridge';
 
@@ -104,6 +104,19 @@ describe('WelcomeWizard — sidecar boot helper (clarification 4)', () => {
     render(<WelcomeWizard />);
     const btn = screen.getByText(WIZARD_STRINGS.welcome_cta_primary) as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
+  });
+});
+
+describe('WelcomeWizard — engine failure (spec 049)', () => {
+  it('shows the Swedish error instead of an endless "Förbereder…"', () => {
+    setSidecar('starting');
+    useStatusStore.setState((s) => ({ status: { ...s.status, visible: 'fel_ovantat' } }));
+    render(<WelcomeWizard />);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      statusMessage(useStatusStore.getState().status),
+    );
+    expect(screen.queryByText(WIZARD_STRINGS.welcome_sidecar_helper)).not.toBeInTheDocument();
+    useStatusStore.setState((s) => ({ status: { ...s.status, visible: 'startar' } }));
   });
 });
 

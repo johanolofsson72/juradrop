@@ -91,8 +91,7 @@ fn looks_like_heading(line: &str) -> bool {
     l.ends_with(':') && l.chars().count() <= 60 && !is_bullet(l)
 }
 
-const TRUNCATION_NOTICE: &str =
-    "(Dokumentet förkortades innan sammanfattning — endast början är sammanfattad.)";
+const TRUNCATION_NOTICE: &str = "(Texten kortades av. Bara början av dokumentet bearbetades.)";
 
 // Spec 005 / FR-002a — Swedish partial-extraction notice for PDFs
 // where pdf-extract recovered text from fewer than 100% of pages.
@@ -390,7 +389,10 @@ mod tests {
         )
         .unwrap();
         let extracted = extract_text_from_bytes(&with_notice).unwrap();
-        assert!(extracted.raw.as_inner().contains("Dokumentet förkortades"));
+        assert!(extracted
+            .raw
+            .as_inner()
+            .contains("Bara början av dokumentet"));
 
         let without = build_summary_doc(
             ZoneId::Sammanfatta,
@@ -401,7 +403,10 @@ mod tests {
         )
         .unwrap();
         let extracted2 = extract_text_from_bytes(&without).unwrap();
-        assert!(!extracted2.raw.as_inner().contains("Dokumentet förkortades"));
+        assert!(!extracted2
+            .raw
+            .as_inner()
+            .contains("Bara början av dokumentet"));
     }
 
     #[test]
@@ -480,14 +485,14 @@ mod tests {
         let extracted = extract_text_from_bytes(&bytes).unwrap();
         let raw = extracted.raw.as_inner();
         assert!(raw.contains("Delar av PDF-filen kunde inte läsas"));
-        assert!(raw.contains("Dokumentet förkortades"));
+        assert!(raw.contains("Bara början av dokumentet"));
         // Partial notice must precede the truncation notice (root cause
         // before the symptom). Find both occurrences and check order.
         let partial_idx = raw
             .find("Delar av PDF-filen")
             .expect("partial notice present");
         let truncation_idx = raw
-            .find("Dokumentet förkortades")
+            .find("Bara början av dokumentet")
             .expect("truncation notice present");
         assert!(
             partial_idx < truncation_idx,
